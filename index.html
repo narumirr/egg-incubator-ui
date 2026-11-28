@@ -1,0 +1,1998 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Smart Egg Incubator — Remote IoT Dashboard</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🥚</text></svg>">
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<style>
+:root {
+  --bg: #f1f5fb;
+  --card: #ffffff;
+  --card-alt: #f8fafd;
+  --text: #0f172a;
+  --text2: #64748b;
+  --border: rgba(15, 23, 42, 0.08);
+  --blue: #2563eb;
+  --blue-light: #3b82f6;
+  --blue-dark: #1e3a8a;
+  --red: #ef4444;
+  --green: #16a34a;
+  --green-bright: #22c55e;
+  --orange: #d97706;
+  --orange-bright: #f59e0b;
+  --purple: #7c3aed;
+  --shadow: 0 10px 28px rgba(30, 58, 138, 0.07);
+  --radius: 22px;
+}
+[data-theme="dark"] {
+  --bg: #0b1120;
+  --card: #151f32;
+  --card-alt: #1b273d;
+  --text: #f1f5f9;
+  --text2: #94a3b8;
+  --border: rgba(255, 255, 255, 0.08);
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+  padding-bottom: 88px;
+  transition: background 0.25s, color 0.25s;
+}
+
+/* Container & Responsive Layout */
+.app {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+/* Desktop Top Bar */
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.brand-logo {
+  width: 44px; height: 44px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #1e3a8a, #3b82f6);
+  color: white;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 1.4rem;
+  box-shadow: 0 8px 20px rgba(59, 130, 246, 0.3);
+}
+.brand h1 { font-size: 1.2rem; font-weight: 800; letter-spacing: -0.3px; }
+.brand p { font-size: 0.76rem; color: var(--text2); }
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.desktop-nav {
+  display: none;
+  background: var(--card);
+  padding: 5px;
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  border: 1px solid var(--border);
+  gap: 4px;
+}
+.d-nav-btn {
+  border: none;
+  background: transparent;
+  color: var(--text2);
+  font-weight: 600;
+  font-size: 0.82rem;
+  padding: 8px 14px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.d-nav-btn.active {
+  background: var(--blue);
+  color: white;
+}
+
+/* Status Badges */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  border-radius: 20px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+.dot {
+  width: 9px; height: 9px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+.dot.online { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+.dot.warn { background: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
+.dot.offline { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
+
+.icon-btn {
+  width: 38px; height: 38px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font-size: 1.05rem;
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: var(--shadow);
+}
+.icon-btn:active { transform: scale(0.94); }
+
+/* Responsive Grids */
+.grid-hero {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.grid-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.grid-2col {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.grid-charts {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+
+@media (min-width: 860px) {
+  body { padding-bottom: 28px; }
+  .nav-mobile { display: none !important; }
+  .desktop-nav { display: flex; }
+  .grid-hero { grid-template-columns: 1.15fr 1fr; }
+  .grid-kpis { grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .grid-2col { grid-template-columns: 1fr 1fr; }
+  .grid-charts { grid-template-columns: repeat(3, 1fr); }
+  /* On desktop, show Dashboard + Charts together on Overview tab */
+  #page-dashboard.active ~ #page-monitoring.desktop-also { display: block; margin-top: 16px; }
+}
+
+/* Hero Gradient Card */
+.hero {
+  background: linear-gradient(140deg, #172554 0%, #1d4ed8 52%, #3b82f6 100%);
+  border-radius: 26px;
+  padding: 22px;
+  color: white;
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 18px 36px rgba(29, 78, 216, 0.24);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.hero::after {
+  content: '';
+  position: absolute;
+  top: -50px; right: -40px;
+  width: 190px; height: 190px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.hero-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 16px;
+  gap: 8px;
+}
+.hero-clock {
+  font-size: 0.78rem;
+  background: rgba(255, 255, 255, 0.16);
+  padding: 5px 11px;
+  border-radius: 12px;
+  font-weight: 600;
+  backdrop-filter: blur(6px);
+}
+.hero-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.hero-box {
+  background: rgba(255, 255, 255, 0.13);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 18px;
+  padding: 15px 12px;
+  text-align: center;
+}
+.hero-box .big {
+  font-size: 2.05rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+.hero-box .lbl {
+  font-size: 0.75rem;
+  opacity: 0.88;
+  margin-top: 4px;
+}
+.hero-box .tgt {
+  margin-top: 8px;
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgba(15, 23, 42, 0.25);
+  padding: 4px 10px;
+  border-radius: 10px;
+}
+
+/* Cards */
+.card {
+  background: var(--card);
+  border-radius: var(--radius);
+  padding: 18px;
+  box-shadow: var(--shadow);
+  border: 1px solid var(--border);
+}
+.card-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text2);
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  margin-bottom: 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+/* Situation Summary Card */
+.situation-card {
+  border-left: 5px solid var(--green-bright);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.situation-card.warn { border-left-color: var(--orange-bright); }
+.situation-card.danger { border-left-color: var(--red); }
+.situation-headline {
+  font-size: 1.02rem;
+  font-weight: 700;
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.situation-desc {
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--text2);
+}
+.outage-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--card-alt);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+}
+
+/* Egg Turning Reminder Card */
+.rack-card {
+  background: linear-gradient(180deg, var(--card) 0%, var(--card-alt) 100%);
+}
+.rack-card.due {
+  border: 1.5px solid var(--orange-bright);
+  box-shadow: 0 10px 28px rgba(245, 158, 11, 0.16);
+}
+.rack-card.lockdown {
+  border: 1.5px solid var(--purple);
+}
+.rack-timer {
+  font-size: 1.55rem;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  margin: 4px 0;
+}
+.rack-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+
+/* KPI Small Cards */
+.kpi {
+  background: var(--card);
+  border-radius: 18px;
+  padding: 15px;
+  text-align: center;
+  box-shadow: var(--shadow);
+  border: 1px solid var(--border);
+}
+.kpi .val { font-size: 1.45rem; font-weight: 800; }
+.kpi .lbl { font-size: 0.72rem; color: var(--text2); margin-top: 3px; }
+
+/* Progress Bar */
+.bar-wrap {
+  height: 10px;
+  background: var(--card-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  margin: 10px 0;
+}
+.bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #2563eb, #60a5fa);
+  border-radius: 8px;
+  transition: width 0.5s ease;
+}
+
+/* Pills */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 20px;
+}
+.pill.ok { background: rgba(34, 197, 94, 0.15); color: #16a34a; }
+.pill.warn { background: rgba(245, 158, 11, 0.16); color: #d97706; }
+.pill.bad { background: rgba(239, 68, 68, 0.15); color: #dc2626; }
+.pill.info { background: rgba(59, 130, 246, 0.15); color: #2563eb; }
+.pill.purple { background: rgba(124, 58, 237, 0.15); color: #7c3aed; }
+
+/* Charts */
+.chart-legend {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 0.73rem;
+  color: var(--text2);
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.leg-item { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.leg-solid { width: 16px; height: 3px; border-radius: 2px; }
+.leg-dash { width: 16px; height: 0; border-top: 2.5px dashed; }
+.chart-box {
+  position: relative;
+  height: 195px;
+  width: 100%;
+}
+.chart-box canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+}
+.chart-tip {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  padding: 3px 8px;
+  border-radius: 8px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+/* Forms & Buttons */
+label.field-lbl {
+  display: block;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text2);
+  margin-top: 10px;
+}
+input[type=number], input[type=text], input[type=password], select {
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: 13px;
+  border: 1.5px solid var(--border);
+  background: var(--card-alt);
+  color: var(--text);
+  font-size: 0.9rem;
+  outline: none;
+  margin: 6px 0 10px;
+}
+input:focus, select:focus { border-color: var(--blue-light); }
+
+.btn {
+  width: 100%;
+  padding: 12px 14px;
+  border: none;
+  border-radius: 13px;
+  font-weight: 700;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: transform 0.12s, opacity 0.15s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.btn:active { transform: scale(0.97); }
+.btn-primary { background: linear-gradient(135deg, #2563eb, #1d4ed8); color: white; }
+.btn-success { background: linear-gradient(135deg, #22c55e, #15803d); color: white; }
+.btn-warning { background: linear-gradient(135deg, #f59e0b, #d97706); color: white; }
+.btn-danger { background: linear-gradient(135deg, #ef4444, #b91c1c); color: white; }
+.btn-secondary { background: var(--card-alt); color: var(--text); border: 1.5px solid var(--border); }
+.btn-sm { padding: 8px 12px; font-size: 0.78rem; width: auto; }
+.btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.btn-row .btn { flex: 1; min-width: 120px; }
+
+/* Tables & Logs */
+.log-scroll {
+  max-height: 290px;
+  overflow-y: auto;
+}
+.event-row {
+  display: flex;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.82rem;
+  align-items: flex-start;
+}
+.event-row:last-child { border-bottom: none; }
+.event-time {
+  color: var(--text2);
+  font-size: 0.72rem;
+  min-width: 66px;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+}
+.data-table th, .data-table td {
+  padding: 9px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+.data-table th {
+  color: var(--text2);
+  font-weight: 700;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+}
+
+/* Mobile Bottom Nav */
+.nav-mobile {
+  position: fixed;
+  bottom: 0; left: 0; right: 0;
+  height: 70px;
+  background: var(--card);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -8px 25px rgba(0, 0, 0, 0.06);
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  z-index: 100;
+  border-radius: 20px 20px 0 0;
+}
+.nav-item {
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  background: none; border: none; color: var(--text2);
+  font-size: 0.65rem; font-weight: 700; cursor: pointer;
+  padding: 6px 10px;
+}
+.nav-item.active { color: var(--blue-light); }
+.nav-item .ico { font-size: 1.25rem; }
+
+/* Page switching */
+.page { display: none; }
+.page.active { display: block; animation: fade 0.2s ease; }
+@keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* Modal Broker Setup */
+.modal-backdrop {
+  position: fixed; inset: 0;
+  background: rgba(15, 23, 42, 0.65);
+  backdrop-filter: blur(4px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 200;
+}
+.modal-backdrop.open { display: flex; }
+.modal-box {
+  background: var(--card);
+  border-radius: 24px;
+  padding: 22px;
+  width: 100%;
+  max-width: 440px;
+  box-shadow: 0 24px 50px rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border);
+}
+
+.muted { color: var(--text2); font-size: 0.78rem; }
+.flex-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.mt { margin-top: 12px; }
+</style>
+</head>
+<body>
+
+<div class="app">
+  <!-- TOP HEADER -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">🥚</div>
+      <div>
+        <h1>Egg Incubator IoT</h1>
+        <p id="subHeaderInfo">EMQX Cloud · Remote Monitoring</p>
+      </div>
+    </div>
+
+    <!-- Desktop Navigation -->
+    <nav class="desktop-nav" id="desktopNav">
+      <button class="d-nav-btn active" data-page="dashboard">Dashboard</button>
+      <button class="d-nav-btn" data-page="monitoring">Grafik</button>
+      <button class="d-nav-btn" data-page="control">Kontrol</button>
+      <button class="d-nav-btn" data-page="history">Riwayat & Export</button>
+      <button class="d-nav-btn" data-page="settings">Broker & Info</button>
+    </nav>
+
+    <div class="topbar-right">
+      <div class="status-pill" id="espStatusPill" title="Status Koneksi ESP32">
+        <span class="dot offline" id="espDot"></span>
+        <span id="espStatusText">Menunggu ESP32...</span>
+      </div>
+      <button class="icon-btn" id="brokerModalBtn" title="Koneksi EMQX Broker">🔑</button>
+      <button class="icon-btn" id="themeBtn" title="Ganti Tema Terang/Gelap">☾</button>
+    </div>
+  </header>
+
+  <!-- ==================== PAGE 1: DASHBOARD ==================== -->
+  <section class="page active" id="page-dashboard">
+    <!-- Hero + Situation Summary -->
+    <div class="grid-hero">
+      <div class="hero">
+        <div class="hero-header">
+          <div>
+            <div style="font-size:1.15rem;font-weight:800" id="d-fase-nama">Fase 1 (Pengeraman)</div>
+            <div style="font-size:0.78rem;opacity:0.86;margin-top:2px" id="d-mulai-info">Mulai: —</div>
+          </div>
+          <div class="hero-clock" id="d-jam-wib">--:--:-- WIB</div>
+        </div>
+
+        <div class="hero-metrics">
+          <div class="hero-box">
+            <div class="big" id="d-suhu">--.-°</div>
+            <div class="lbl">Suhu Aktual (°C)</div>
+            <div class="tgt">Target: <span id="d-target-suhu">37.8</span>°C</div>
+          </div>
+          <div class="hero-box">
+            <div class="big" id="d-hum">--%</div>
+            <div class="lbl">Kelembapan (%)</div>
+            <div class="tgt">Target: <span id="d-target-hum">55</span>%</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Ringkasan Situasi Saat Ini -->
+      <div class="card situation-card" id="situationCard">
+        <div>
+          <div class="card-title">
+            <span>Ringkasan Situasi Saat Ini</span>
+            <span class="pill info" id="situationBadge">MEMUAT</span>
+          </div>
+          <div class="situation-headline" id="situationHeadline">Menghubungkan ke EMQX Cloud...</div>
+          <p class="situation-desc" id="situationDesc">
+            Memeriksa status broker MQTT, pembacaan sensor DHT22, dan kondisi pemanas inkubator.
+          </p>
+        </div>
+        <div class="outage-box" id="outageSummaryBox">
+          <strong>Catatan Listrik & Koneksi:</strong> Tidak ada gangguan mati listrik tercatat pada sesi ini.
+        </div>
+      </div>
+    </div>
+
+    <!-- KPI Row -->
+    <div class="grid-kpis">
+      <div class="kpi">
+        <div class="val" id="d-dimmer">--%</div>
+        <div class="lbl">Daya Dimmer Lampu</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="d-servo">--°</div>
+        <div class="lbl">Sudut Servo SG90</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="d-alat">—</div>
+        <div class="lbl">Status Pemanas</div>
+      </div>
+      <div class="kpi">
+        <div class="val" style="font-size:1.1rem" id="d-mode">—</div>
+        <div class="lbl">Mode Kendali</div>
+      </div>
+    </div>
+
+    <!-- Progress Hari + Pengingat Rak Geser Telur -->
+    <div class="grid-2col">
+      <!-- Progress Inkubasi -->
+      <div class="card">
+        <div class="card-title">
+          <span>Progres Inkubasi 21 Hari</span>
+          <span class="pill ok" id="d-ntp-badge">Waktu NTP</span>
+        </div>
+        <div class="flex-between">
+          <div style="font-size:1.45rem;font-weight:800" id="d-hari">Hari 1 / 21</div>
+          <div class="muted" id="d-jam-ke">Jam ke-0 hari ini</div>
+        </div>
+        <div class="bar-wrap"><div class="bar-fill" id="d-bar" style="width:5%"></div></div>
+        <div class="flex-between mt">
+          <span class="pill" id="d-status-suhu">Suhu: —</span>
+          <span class="pill" id="d-status-hum">Kelembapan: —</span>
+        </div>
+        <p class="muted mt" id="d-status-teknis">Status sistem: Menunggu data dari ESP32...</p>
+      </div>
+
+      <!-- Pengingat Geser Rak Telur Manual -->
+      <div class="card rack-card" id="rackCard">
+        <div class="card-title">
+          <span>Pengingat Geser Rak Telur (9 Butir)</span>
+          <select id="rackIntervalSelect" style="width:auto;padding:4px 8px;margin:0;font-size:0.72rem;border-radius:8px">
+            <option value="6">Tiap 6 Jam (4x/hari)</option>
+            <option value="8">Tiap 8 Jam (3x/hari)</option>
+          </select>
+        </div>
+
+        <div id="rackActiveBody">
+          <div class="flex-between">
+            <div>
+              <div class="muted">Jadwal Tarik Tali Berikutnya:</div>
+              <div class="rack-timer" id="rackCountdown">--j --m --d</div>
+            </div>
+            <div style="text-align:right">
+              <span class="pill info" id="rackNextDir">Arah: Tali Kiri (X)</span>
+              <div class="muted" style="margin-top:6px" id="rackCountToday">Hari ini: 0x geser</div>
+            </div>
+          </div>
+          <div class="rack-meta">
+            <span class="muted" id="rackLastInfo">Terakhir digeser: Belum dicatat</span>
+          </div>
+          <button class="btn btn-primary" id="btnTurnRack" onclick="catatGeserRak()">
+            ✓ Sudah Tarik Tali Rak Sekarang
+          </button>
+        </div>
+
+        <div id="rackLockdownBody" style="display:none">
+          <div style="padding:12px;border-radius:14px;background:rgba(124,58,237,0.1);color:var(--purple);font-weight:700;font-size:0.88rem">
+            🛑 FASE LOCKDOWN (HARI 19 – 21): STOP TARIK TALI!
+          </div>
+          <p class="muted mt" style="line-height:1.5">
+            Jangan menggeser atau memutar telur lagi. Pastikan alas sudah dilapisi tisu dapur/kertas koran dan kelembapan berada di <strong>65–75%</strong> hingga menetas.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== PAGE 2: MONITORING GRAFIK ==================== -->
+  <section class="page desktop-also" id="page-monitoring">
+    <div class="grid-charts">
+      <!-- Grafik Suhu -->
+      <div class="card">
+        <div class="card-title">
+          <span>Grafik Suhu (°C)</span>
+          <span class="pill info" id="lblChartTgtSuhu">Target: 37.8°C</span>
+        </div>
+        <div class="chart-legend">
+          <span class="leg-item"><span class="leg-solid" style="background:#3b82f6"></span>Aktual</span>
+          <span class="leg-item"><span class="leg-dash" style="border-color:#ef4444"></span>Garis Target</span>
+        </div>
+        <div class="chart-box">
+          <canvas id="chartSuhu"></canvas>
+          <div class="chart-tip" id="tipSuhu"></div>
+        </div>
+      </div>
+
+      <!-- Grafik Kelembapan -->
+      <div class="card">
+        <div class="card-title">
+          <span>Grafik Kelembapan (%)</span>
+          <span class="pill ok" id="lblChartTgtHum">Target: 55%</span>
+        </div>
+        <div class="chart-legend">
+          <span class="leg-item"><span class="leg-solid" style="background:#22c55e"></span>Aktual</span>
+          <span class="leg-item"><span class="leg-dash" style="border-color:#8b5cf6"></span>Garis Target</span>
+        </div>
+        <div class="chart-box">
+          <canvas id="chartHum"></canvas>
+          <div class="chart-tip" id="tipHum"></div>
+        </div>
+      </div>
+
+      <!-- Grafik Dimmer -->
+      <div class="card">
+        <div class="card-title">
+          <span>Intensitas Dimmer (%)</span>
+          <span class="pill warn" id="lblChartDimmer">Daya Pemanas</span>
+        </div>
+        <div class="chart-legend">
+          <span class="leg-item"><span class="leg-solid" style="background:#f59e0b"></span>Bukaan Dimmer (%)</span>
+        </div>
+        <div class="chart-box">
+          <canvas id="chartDimmer"></canvas>
+          <div class="chart-tip" id="tipDimmer"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== PAGE 3: CONTROL ==================== -->
+  <section class="page" id="page-control">
+    <div class="grid-2col">
+      <div class="card">
+        <div class="card-title">Kontrol Utama & Target Suhu/Kelembapan</div>
+        <div class="flex-between" style="padding:10px 12px;background:var(--card-alt);border-radius:14px;margin-bottom:12px">
+          <div>
+            <div style="font-weight:700;font-size:0.9rem">Power Pemanas Inkubator</div>
+            <div class="muted" id="c-alat-status">Status saat ini: —</div>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-success btn-sm" onclick="kirimPerintah({cmd:'power',val:'on'})">ON</button>
+            <button class="btn btn-danger btn-sm" onclick="kirimPerintah({cmd:'power',val:'off'})">OFF</button>
+          </div>
+        </div>
+
+        <label class="field-lbl">Target Suhu Manual (35.0 – 40.0 °C)</label>
+        <div class="btn-row">
+          <input type="number" id="c-target" step="0.1" min="35" max="40" placeholder="37.8" style="margin:0">
+          <button class="btn btn-primary btn-sm" onclick="setTargetSuhu()">Terapkan Suhu</button>
+        </div>
+
+        <label class="field-lbl">Target Kelembapan Manual (40 – 80 %)</label>
+        <div class="btn-row">
+          <input type="number" id="c-target-hum" step="1" min="40" max="80" placeholder="55" style="margin:0">
+          <button class="btn btn-primary btn-sm" onclick="setTargetHum()">Terapkan Hum</button>
+        </div>
+
+        <button class="btn btn-secondary mt" onclick="kirimPerintah({cmd:'auto'})">
+          ↺ Kembali ke Mode Otomatis (Jadwal Hari 1–21)
+        </button>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Kalibrasi Servo & Manajemen Kloter</div>
+        <label class="field-lbl">Override Sudut Servo Manual (0° – 180°)</label>
+        <div class="btn-row">
+          <input type="number" id="c-servo" min="0" max="180" placeholder="0 - 180" style="margin:0">
+          <button class="btn btn-primary btn-sm" onclick="setOverrideServo()">Set Sudut</button>
+          <button class="btn btn-secondary btn-sm" onclick="kirimPerintah({cmd:'servo_auto'})">Auto</button>
+        </div>
+        <p class="muted mt">Gunakan override hanya saat kalibrasi knop dimmer. Kembalikan ke Auto agar suhu terjaga otomatis.</p>
+
+        <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border)">
+          <div class="card-title" style="color:var(--red)">Zona Reset Kloter Baru</div>
+          <p class="muted" style="margin-bottom:10px">Menyetel ulang penghitung hari ke Hari ke-1 sesuai jam WIB saat ini.</p>
+          <button class="btn btn-danger" onclick="konfirmasiReset()">Reset Inkubasi ke Hari ke-1</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== PAGE 4: HISTORY & EXPORT ==================== -->
+  <section class="page" id="page-history">
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-title">
+        <span>Download Log & History Data Inkubator (CSV / Excel)</span>
+        <span class="pill info" id="storageStatsBadge">0 data tersimpan</span>
+      </div>
+      <p class="muted" style="margin-bottom:12px">
+        Unduh riwayat suhu, kelembapan, posisi dimmer, dan catatan gangguan dalam format CSV yang siap dibuka di Excel atau Google Sheets.
+      </p>
+      <div class="btn-row">
+        <button class="btn btn-primary" onclick="downloadCSV('hourly')">📥 Download Data Per Jam (CSV)</button>
+        <button class="btn btn-success" onclick="downloadCSV('daily')">📥 Download Rekap Per Hari (CSV)</button>
+        <button class="btn btn-secondary" onclick="downloadCSV('raw')">📥 Download Log Detail</button>
+        <button class="btn btn-warning" onclick="downloadCSV('events')">📥 Download Log Kejadian & Mati Listrik</button>
+      </div>
+    </div>
+
+    <div class="grid-2col">
+      <!-- Ringkasan Per Jam -->
+      <div class="card">
+        <div class="card-title">
+          <span>Ringkasan Per Jam Terbaru</span>
+          <span class="muted">Rata-rata Suhu & Hum</span>
+        </div>
+        <div class="log-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Waktu (WIB)</th>
+                <th>Hari</th>
+                <th>Suhu (Rata/Min-Max)</th>
+                <th>Hum</th>
+                <th>Dimmer</th>
+              </tr>
+            </thead>
+            <tbody id="hourlyTableBody">
+              <tr><td colspan="5" class="muted">Belum ada rekap per jam.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Log Kejadian & Gangguan -->
+      <div class="card">
+        <div class="card-title">
+          <span>Riwayat Event, Tarik Rak & Gangguan</span>
+          <button class="btn btn-secondary btn-sm" onclick="hapusLogLokal()">Bersihkan Log</button>
+        </div>
+        <div class="log-scroll" id="eventList">
+          <p class="muted">Belum ada catatan kejadian.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== PAGE 5: SETTINGS ==================== -->
+  <section class="page" id="page-settings">
+    <div class="grid-2col">
+      <div class="card">
+        <div class="card-title">Pengaturan Koneksi EMQX Cloud</div>
+        <label class="field-lbl">Broker Address</label>
+        <input type="text" id="cfgHost" value="w88bb287.ala.asia-southeast1.emqxsl.com">
+        <div class="btn-row">
+          <div>
+            <label class="field-lbl">Port WSS</label>
+            <input type="number" id="cfgPort" value="8084">
+          </div>
+          <div>
+            <label class="field-lbl">Topic Prefix</label>
+            <input type="text" id="cfgPrefix" value="andrian/inkubator">
+          </div>
+        </div>
+        <label class="field-lbl">Username Web</label>
+        <input type="text" id="cfgUser" value="web_dashboard">
+        <label class="field-lbl">Password Web</label>
+        <input type="password" id="cfgPass" placeholder="Masukkan password akun web_dashboard">
+        <button class="btn btn-primary mt" onclick="simpanKonfigurasiBroker()">Simpan & Hubungkan Ulang</button>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Informasi Teknis Perangkat</div>
+        <div class="flex-between mt"><span class="muted">Status Broker WebSocket</span><span id="s-ws-status">—</span></div>
+        <div class="flex-between mt"><span class="muted">Status ESP32 (LWT)</span><span id="s-esp-status">—</span></div>
+        <div class="flex-between mt"><span class="muted">Sinkronisasi Waktu NTP</span><span id="s-ntp">—</span></div>
+        <div class="flex-between mt"><span class="muted">Bias Adaptif Servo</span><span id="s-bias">—</span></div>
+        <div class="flex-between mt"><span class="muted">Kesehatan Sensor DHT22</span><span id="s-sensor">—</span></div>
+        <div class="flex-between mt"><span class="muted">Mulai Kloter</span><span id="s-mulai">—</span></div>
+
+        <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border)">
+          <div class="card-title">Alat Uji Tampilan (Opsional)</div>
+          <div class="btn-row">
+            <button class="btn btn-secondary btn-sm" onclick="isiDataDemo()">Simulasi Grafik & Log</button>
+            <button class="btn btn-secondary btn-sm" onclick="hapusDataDemo()">Reset Semua Data Lokal</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- MOBILE BOTTOM NAVIGATION -->
+<nav class="nav-mobile">
+  <button class="nav-item active" data-page="dashboard"><span class="ico">🏠</span>Dashboard</button>
+  <button class="nav-item" data-page="monitoring"><span class="ico">📈</span>Grafik</button>
+  <button class="nav-item" data-page="control"><span class="ico">🎛️</span>Kontrol</button>
+  <button class="nav-item" data-page="history"><span class="ico">📥</span>Riwayat</button>
+  <button class="nav-item" data-page="settings"><span class="ico">⚙️</span>Broker</button>
+</nav>
+
+<!-- MODAL QUICK LOGIN BROKER -->
+<div class="modal-backdrop" id="brokerModal">
+  <div class="modal-box">
+    <div class="flex-between" style="margin-bottom:10px">
+      <h3 style="font-size:1.05rem">Hubungkan ke EMQX Cloud</h3>
+      <button class="icon-btn" onclick="tutupModalBroker()">✕</button>
+    </div>
+    <p class="muted" style="margin-bottom:10px">
+      Masukkan password akun <strong>web_dashboard</strong> EMQX Cloud. Data disimpan aman hanya di browser perangkatmu.
+    </p>
+    <label class="field-lbl">Broker Host</label>
+    <input type="text" id="mHost" value="w88bb287.ala.asia-southeast1.emqxsl.com">
+    <label class="field-lbl">Username</label>
+    <input type="text" id="mUser" value="web_dashboard">
+    <label class="field-lbl">Password</label>
+    <input type="password" id="mPass" placeholder="Password web_dashboard">
+    <button class="btn btn-primary mt" onclick="simpanDariModal()">Hubungkan Sekarang</button>
+  </div>
+</div>
+
+<script>
+// =====================================================================
+//  STATE & STORAGE KEYS & GLOBAL CONFIG
+// =====================================================================
+const rootEl = document.documentElement;
+const chartMeta = {};
+
+function loadJSON(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch (e) { return fallback; }
+}
+function saveJSON(key, val) {
+  try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {}
+}
+
+const STORE_KEYS = {
+  CFG: 'egg_iot_cfg_v1',
+  SAMPLES: 'egg_iot_samples_v1',
+  HOURLY: 'egg_iot_hourly_v1',
+  DAILY: 'egg_iot_daily_v1',
+  EVENTS: 'egg_iot_events_v1',
+  OUTAGES: 'egg_iot_outages_v1',
+  RACK: 'egg_iot_rack_v1',
+  LAST_SEEN: 'egg_iot_last_seen_v1',
+  THEME: 'egg_iot_theme_v1'
+};
+
+let cfg = Object.assign({
+  host: 'w88bb287.ala.asia-southeast1.emqxsl.com',
+  port: 8084,
+  prefix: 'andrian/inkubator',
+  user: 'web_dashboard',
+  pass: ''
+}, loadJSON(STORE_KEYS.CFG, {}));
+
+let samples = loadJSON(STORE_KEYS.SAMPLES, []);
+let hourlyLogs = loadJSON(STORE_KEYS.HOURLY, {});
+let dailyLogs = loadJSON(STORE_KEYS.DAILY, {});
+let eventLogs = loadJSON(STORE_KEYS.EVENTS, []);
+let outageLogs = loadJSON(STORE_KEYS.OUTAGES, []);
+let rackState = Object.assign({
+  intervalHours: 6,
+  lastTurnTs: null,
+  nextDir: 'Kiri (Sisi X)',
+  todayDate: '',
+  todayCount: 0
+}, loadJSON(STORE_KEYS.RACK, {}));
+
+let mqttClient = null;
+let wsConnected = false;
+let espLwtStatus = 'unknown'; // 'online' | 'offline' | 'unknown'
+let lastPayloadTs = 0;
+let latestData = null;
+let activeOutageStart = null;
+
+// =====================================================================
+//  THEME & NAVIGATION
+// =====================================================================
+function applyTheme(t) {
+  rootEl.setAttribute('data-theme', t);
+  saveJSON(STORE_KEYS.THEME, t);
+  // Guard: only call renderAllCharts once chartMeta and the function exist
+  if (typeof renderAllCharts === 'function' && typeof chartMeta !== 'undefined') {
+    renderAllCharts();
+  }
+}
+
+function switchPage(pageName) {
+  document.querySelectorAll('.nav-item, .d-nav-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.page === pageName);
+  });
+  document.querySelectorAll('.page').forEach(p => {
+    p.classList.toggle('active', p.id === 'page-' + pageName);
+  });
+  if (pageName === 'monitoring' || pageName === 'dashboard') {
+    setTimeout(renderAllCharts, 40);
+  }
+}
+
+// =====================================================================
+//  WIB TIME HELPERS
+// =====================================================================
+function getWibParts(dateObj = new Date()) {
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hour12: false
+  });
+  const parts = {};
+  fmt.formatToParts(dateObj).forEach(p => { parts[p.type] = p.value; });
+  const dateStr = `${parts.year}-${parts.month}-${parts.day}`;
+  const hourStr = `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:00`;
+  const timeStr = `${parts.hour}:${parts.minute}:${parts.second}`;
+  const hmStr = `${parts.hour}:${parts.minute}`;
+  return { dateStr, hourStr, timeStr, hmStr };
+}
+
+function formatDurationMs(ms) {
+  const totalMin = Math.max(1, Math.round(ms / 60000));
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h > 0 && m > 0) return `${h} jam ${m} menit`;
+  if (h > 0) return `${h} jam`;
+  return `${m} menit`;
+}
+
+// =====================================================================
+//  MQTT CONNECTION & HANDLERS
+// =====================================================================
+function syncConfigInputs() {
+  document.getElementById('cfgHost').value = cfg.host;
+  document.getElementById('cfgPort').value = cfg.port;
+  document.getElementById('cfgPrefix').value = cfg.prefix;
+  document.getElementById('cfgUser').value = cfg.user;
+  document.getElementById('cfgPass').value = cfg.pass;
+  document.getElementById('mHost').value = cfg.host;
+  document.getElementById('mUser').value = cfg.user;
+  document.getElementById('mPass').value = cfg.pass;
+}
+
+function bukaModalBroker() {
+  syncConfigInputs();
+  document.getElementById('brokerModal').classList.add('open');
+}
+function tutupModalBroker() {
+  document.getElementById('brokerModal').classList.remove('open');
+}
+function simpanDariModal() {
+  cfg.host = document.getElementById('mHost').value.trim();
+  cfg.user = document.getElementById('mUser').value.trim();
+  cfg.pass = document.getElementById('mPass').value;
+  saveJSON(STORE_KEYS.CFG, cfg);
+  syncConfigInputs();
+  tutupModalBroker();
+  connectMQTT();
+}
+function simpanKonfigurasiBroker() {
+  cfg.host = document.getElementById('cfgHost').value.trim();
+  cfg.port = parseInt(document.getElementById('cfgPort').value, 10) || 8084;
+  cfg.prefix = document.getElementById('cfgPrefix').value.trim().replace(/\/+$/, '');
+  cfg.user = document.getElementById('cfgUser').value.trim();
+  cfg.pass = document.getElementById('cfgPass').value;
+  saveJSON(STORE_KEYS.CFG, cfg);
+  syncConfigInputs();
+  connectMQTT();
+  alert('Konfigurasi broker disimpan dan sedang menghubungkan...');
+}
+
+function connectMQTT() {
+  if (mqttClient) {
+    try { mqttClient.end(true); } catch (e) {}
+    mqttClient = null;
+  }
+  if (!cfg.pass) {
+    updateConnectionUI();
+    document.getElementById('brokerModal').classList.add('open');
+    return;
+  }
+
+  const url = `wss://${cfg.host}:${cfg.port}/mqtt`;
+  const clientId = 'web_egg_' + Math.random().toString(16).slice(2, 10);
+
+  mqttClient = mqtt.connect(url, {
+    clientId,
+    username: cfg.user,
+    password: cfg.pass,
+    keepalive: 30,
+    reconnectPeriod: 5000,
+    clean: true
+  });
+
+  mqttClient.on('connect', () => {
+    wsConnected = true;
+    const p = cfg.prefix;
+    mqttClient.subscribe([`${p}/status`, `${p}/lwt`, `${p}/event`], { qos: 1 });
+    updateConnectionUI();
+    evaluateSituation();
+  });
+
+  mqttClient.on('close', () => {
+    wsConnected = false;
+    updateConnectionUI();
+    evaluateSituation();
+  });
+
+  mqttClient.on('error', (err) => {
+    console.error('MQTT Error:', err);
+    wsConnected = false;
+    updateConnectionUI();
+  });
+
+  mqttClient.on('message', (topic, message) => {
+    const text = message.toString();
+    const p = cfg.prefix;
+    if (topic === `${p}/lwt`) {
+      handleLwtUpdate(text.trim().toLowerCase());
+    } else if (topic === `${p}/status`) {
+      try {
+        const data = JSON.parse(text);
+        handleStatusPayload(data);
+      } catch (e) { console.error('Bad status JSON:', e); }
+    } else if (topic === `${p}/event`) {
+      try {
+        const ev = JSON.parse(text);
+        pushEventLog(ev.jam || getWibParts().timeStr, ev.msg || text, ev.type || 'info');
+      } catch (e) {
+        pushEventLog(getWibParts().timeStr, text, 'info');
+      }
+    }
+  });
+}
+
+function kirimPerintah(obj) {
+  if (!mqttClient || !wsConnected) {
+    alert('Belum terhubung ke EMQX Broker. Cek koneksi internet atau password broker.');
+    return;
+  }
+  const topic = `${cfg.prefix}/perintah`;
+  mqttClient.publish(topic, JSON.stringify(obj), { qos: 1, retain: false });
+}
+
+function setTargetSuhu() {
+  const v = parseFloat(document.getElementById('c-target').value);
+  if (isNaN(v) || v < 35 || v > 40) {
+    alert('Masukkan target suhu antara 35.0 dan 40.0 °C');
+    return;
+  }
+  kirimPerintah({ cmd: 'target', val: v });
+}
+function setTargetHum() {
+  const v = parseInt(document.getElementById('c-target-hum').value, 10);
+  if (isNaN(v) || v < 40 || v > 80) {
+    alert('Masukkan target kelembapan antara 40 dan 80 %');
+    return;
+  }
+  kirimPerintah({ cmd: 'target_hum', val: v });
+}
+function setOverrideServo() {
+  const v = parseInt(document.getElementById('c-servo').value, 10);
+  if (isNaN(v) || v < 0 || v > 180) {
+    alert('Masukkan sudut servo antara 0 dan 180');
+    return;
+  }
+  kirimPerintah({ cmd: 'servo', val: v });
+}
+function konfirmasiReset() {
+  if (confirm('Yakin ingin mereset penghitung inkubasi ke Hari ke-1 mulai sekarang?')) {
+    kirimPerintah({ cmd: 'reset' });
+  }
+}
+
+// =====================================================================
+//  DOWNTIME / OUTAGE TRACKING & DATA INGESTION
+// =====================================================================
+function handleLwtUpdate(state) {
+  const now = Date.now();
+  if (state === 'offline') {
+    if (espLwtStatus !== 'offline') {
+      espLwtStatus = 'offline';
+      activeOutageStart = now;
+      const wib = getWibParts(new Date(now));
+      pushEventLog(wib.timeStr, `ESP32 OFFLINE / Terputus sejak pukul ${wib.hmStr} WIB`, 'danger');
+    }
+  } else if (state === 'online') {
+    if (espLwtStatus === 'offline' && activeOutageStart) {
+      recordOutage(activeOutageStart, now);
+      activeOutageStart = null;
+    }
+    espLwtStatus = 'online';
+  }
+  updateConnectionUI();
+  evaluateSituation();
+}
+
+function recordOutage(startMs, endMs) {
+  const durMs = endMs - startMs;
+  if (durMs < 60000) return; // abaikan putus < 1 menit
+  const sWib = getWibParts(new Date(startMs));
+  const eWib = getWibParts(new Date(endMs));
+  const durText = formatDurationMs(durMs);
+  const entry = {
+    date: sWib.dateStr,
+    startStr: sWib.hmStr,
+    endStr: eWib.hmStr,
+    durMin: Math.round(durMs / 60000),
+    durText
+  };
+  outageLogs.unshift(entry);
+  if (outageLogs.length > 60) outageLogs.pop();
+  saveJSON(STORE_KEYS.OUTAGES, outageLogs);
+  pushEventLog(eWib.timeStr, `Sistem kembali ONLINE setelah mati ${durText} (${sWib.hmStr} – ${eWib.hmStr} WIB)`, 'warn');
+}
+
+function handleStatusPayload(d) {
+  const now = Date.now();
+  // Deteksi gap offline jika browser sempat ditutup lalu ESP32 ternyata sempat mati > 15 menit
+  const prevSeen = parseInt(localStorage.getItem(STORE_KEYS.LAST_SEEN) || '0', 10);
+  if (prevSeen > 0 && (now - prevSeen) > 15 * 60 * 1000 && espLwtStatus === 'unknown') {
+    recordOutage(prevSeen, now);
+  }
+  localStorage.setItem(STORE_KEYS.LAST_SEEN, String(now));
+
+  if (espLwtStatus === 'offline' && activeOutageStart) {
+    recordOutage(activeOutageStart, now);
+    activeOutageStart = null;
+  }
+  espLwtStatus = 'online';
+  lastPayloadTs = now;
+  latestData = d;
+
+  // Update UI metrics
+  document.getElementById('d-suhu').textContent = d.suhu !== null ? Number(d.suhu).toFixed(1) + '°' : '--.-°';
+  document.getElementById('d-hum').textContent = d.kelembaban !== null ? Math.round(d.kelembaban) + '%' : '--%';
+  document.getElementById('d-target-suhu').textContent = Number(d.target_suhu || 37.8).toFixed(1);
+  document.getElementById('d-target-hum').textContent = Math.round(d.target_hum || 55);
+  document.getElementById('d-fase-nama').textContent = d.fase_nama || (d.fase === 2 ? 'Fase 2 (Lockdown)' : 'Fase 1 (Pengeraman)');
+  document.getElementById('d-jam-wib').textContent = (d.jam_wib || getWibParts().timeStr) + ' WIB';
+  document.getElementById('d-mulai-info').textContent = d.mulai_wib ? `Mulai: ${d.mulai_wib} WIB` : 'Sinkronisasi aktif';
+
+  document.getElementById('d-dimmer').textContent = (d.dimmer ?? '--') + '%';
+  document.getElementById('d-servo').textContent = (d.servo ?? '--') + '°';
+  document.getElementById('d-alat').innerHTML = d.alat_on ? '<span class="pill ok">AKTIF (ON)</span>' : '<span class="pill bad">MATI (OFF)</span>';
+  document.getElementById('d-mode').textContent = d.mode || 'OTOMATIS';
+
+  const hari = d.hari || 1;
+  const total = d.total || 21;
+  document.getElementById('d-hari').textContent = `Hari ${hari} / ${total}` + (d.selesai ? ' (Selesai)' : '');
+  document.getElementById('d-jam-ke').textContent = `Jam ke-${d.jam_ke ?? 0} hari ini`;
+  document.getElementById('d-bar').style.width = Math.min(100, (hari / total) * 100) + '%';
+
+  const ntpBadge = document.getElementById('d-ntp-badge');
+  ntpBadge.textContent = d.ntp_ok ? 'NTP WIB Akurat' : 'RTC Cadangan';
+  ntpBadge.className = 'pill ' + (d.ntp_ok ? 'ok' : 'warn');
+
+  const pSuhu = document.getElementById('d-status-suhu');
+  pSuhu.textContent = `Suhu: ${d.status_suhu || '—'}`;
+  pSuhu.className = 'pill ' + getStatusPillClass(d.status_suhu);
+
+  const pHum = document.getElementById('d-status-hum');
+  pHum.textContent = `Kelembapan: ${d.status_hum || '—'}`;
+  pHum.className = 'pill ' + getStatusPillClass(d.status_hum);
+
+  document.getElementById('d-status-teknis').textContent = `Kendali: ${d.status || '—'}`;
+  document.getElementById('c-alat-status').textContent = `Status saat ini: ${d.alat_on ? 'ON (Menyala)' : 'OFF (Dimatikan)'}`;
+
+  // Labels on Charts
+  document.getElementById('lblChartTgtSuhu').textContent = `Target: ${Number(d.target_suhu || 37.8).toFixed(1)}°C`;
+  document.getElementById('lblChartTgtHum').textContent = `Target: ${Math.round(d.target_hum || 55)}%`;
+
+  // Settings Tab Info
+  document.getElementById('s-ntp').textContent = d.ntp_ok ? 'Tersinkronisasi (WIB)' : 'Mode RTC Offline';
+  document.getElementById('s-bias').textContent = (d.bias ?? '—') + '°';
+  document.getElementById('s-sensor').innerHTML = d.sensor_ok ? '<span class="pill ok">DHT22 Normal</span>' : '<span class="pill bad">DHT22 Error</span>';
+  document.getElementById('s-mulai').textContent = d.mulai_wib ? d.mulai_wib + ' WIB' : '—';
+
+  // Record sample & aggregations
+  recordTelemetryPoint(d, now);
+  updateConnectionUI();
+  evaluateSituation();
+  updateRackUI(hari);
+  renderAllCharts();
+}
+
+function getStatusPillClass(txt) {
+  if (!txt) return 'info';
+  if (txt === 'Normal') return 'ok';
+  if (txt.includes('panas') || txt.includes('tinggi')) return 'bad';
+  return 'warn';
+}
+
+function recordTelemetryPoint(d, nowMs) {
+  if (d.suhu === null || d.suhu === undefined) return;
+  const wib = getWibParts(new Date(nowMs));
+  const lastSample = samples[samples.length - 1];
+
+  // Simpan titik detail ke localStorage maksimal setiap 30 detik agar hemat storage & mencakup rentang panjang
+  if (!lastSample || (nowMs - lastSample.ts) >= 30000) {
+    samples.push({
+      ts: nowMs,
+      wib: wib.hmStr,
+      date: wib.dateStr,
+      hari: d.hari || 1,
+      suhu: Number(d.suhu),
+      tgtSuhu: Number(d.target_suhu || 37.8),
+      hum: Number(d.kelembaban || 0),
+      tgtHum: Number(d.target_hum || 55),
+      dimmer: Number(d.dimmer || 0),
+      servo: Number(d.servo || 0)
+    });
+    if (samples.length > 2000) samples.shift();
+    saveJSON(STORE_KEYS.SAMPLES, samples);
+  }
+
+  // Agregasi Per Jam
+  const hk = wib.hourStr;
+  if (!hourlyLogs[hk]) {
+    hourlyLogs[hk] = {
+      hourKey: hk, date: wib.dateStr, hari: d.hari || 1,
+      count: 0, sumT: 0, minT: d.suhu, maxT: d.suhu,
+      sumH: 0, minH: d.kelembaban, maxH: d.kelembaban,
+      sumDim: 0, tgtT: d.target_suhu, tgtH: d.target_hum
+    };
+  }
+  const hObj = hourlyLogs[hk];
+  hObj.count++;
+  hObj.sumT += d.suhu;
+  hObj.minT = Math.min(hObj.minT, d.suhu);
+  hObj.maxT = Math.max(hObj.maxT, d.suhu);
+  if (d.kelembaban !== null) {
+    hObj.sumH += d.kelembaban;
+    hObj.minH = Math.min(hObj.minH, d.kelembaban);
+    hObj.maxH = Math.max(hObj.maxH, d.kelembaban);
+  }
+  hObj.sumDim += (d.dimmer || 0);
+  // Batasi 550 jam (~23 hari)
+  const hKeys = Object.keys(hourlyLogs);
+  if (hKeys.length > 550) delete hourlyLogs[hKeys[0]];
+  saveJSON(STORE_KEYS.HOURLY, hourlyLogs);
+
+  // Agregasi Per Hari
+  const dk = `Hari-${d.hari || 1}_${wib.dateStr}`;
+  if (!dailyLogs[dk]) {
+    dailyLogs[dk] = {
+      hari: d.hari || 1, date: wib.dateStr,
+      count: 0, sumT: 0, minT: d.suhu, maxT: d.suhu,
+      sumH: 0, minH: d.kelembaban, maxH: d.kelembaban,
+      sumDim: 0
+    };
+  }
+  const dObj = dailyLogs[dk];
+  dObj.count++;
+  dObj.sumT += d.suhu;
+  dObj.minT = Math.min(dObj.minT, d.suhu);
+  dObj.maxT = Math.max(dObj.maxT, d.suhu);
+  if (d.kelembaban !== null) {
+    dObj.sumH += d.kelembaban;
+    dObj.minH = Math.min(dObj.minH, d.kelembaban);
+    dObj.maxH = Math.max(dObj.maxH, d.kelembaban);
+  }
+  dObj.sumDim += (d.dimmer || 0);
+  saveJSON(STORE_KEYS.DAILY, dailyLogs);
+
+  renderHistoryTables();
+}
+
+// =====================================================================
+//  SMART SITUATION SUMMARY EVALUATOR
+// =====================================================================
+function updateConnectionUI() {
+  const pill = document.getElementById('espStatusPill');
+  const dot = document.getElementById('espDot');
+  const txt = document.getElementById('espStatusText');
+
+  if (!wsConnected) {
+    dot.className = 'dot offline';
+    txt.textContent = cfg.pass ? 'Broker Terputus' : 'Belum Login Broker';
+  } else if (espLwtStatus === 'online') {
+    dot.className = 'dot online';
+    txt.textContent = 'ESP32 Online';
+  } else if (espLwtStatus === 'offline') {
+    dot.className = 'dot offline';
+    txt.textContent = 'ESP32 Offline';
+  } else {
+    dot.className = 'dot warn';
+    txt.textContent = 'Menunggu ESP32...';
+  }
+
+  document.getElementById('s-ws-status').innerHTML = wsConnected ? '<span class="pill ok">Terhubung (WSS)</span>' : '<span class="pill bad">Terputus</span>';
+  document.getElementById('s-esp-status').innerHTML = espLwtStatus === 'online' ? '<span class="pill ok">Online</span>' : '<span class="pill bad">Offline</span>';
+}
+
+function evaluateSituation() {
+  const card = document.getElementById('situationCard');
+  const badge = document.getElementById('situationBadge');
+  const head = document.getElementById('situationHeadline');
+  const desc = document.getElementById('situationDesc');
+  const outageBox = document.getElementById('outageSummaryBox');
+
+  // Update Outage Box
+  if (espLwtStatus === 'offline' && activeOutageStart) {
+    const sWib = getWibParts(new Date(activeOutageStart));
+    const dur = formatDurationMs(Date.now() - activeOutageStart);
+    outageBox.innerHTML = `<span style="color:var(--red);font-weight:700">⚠️ Sedang Mati / Offline:</span> Terputus sejak pukul <strong>${sWib.hmStr} WIB</strong> (durasi ${dur}). Tutup ventilasi boks dengan kain untuk menahan panas.`;
+  } else if (outageLogs.length > 0) {
+    const lastO = outageLogs[0];
+    outageBox.innerHTML = `<strong>Riwayat Mati Listrik Terakhir:</strong> Sempat offline selama <strong>${lastO.durText}</strong> (${lastO.date}, pukul <strong>${lastO.startStr} – ${lastO.endStr} WIB</strong>).`;
+  } else {
+    outageBox.innerHTML = `<strong>Catatan Listrik & Koneksi:</strong> Tidak ada gangguan mati listrik tercatat.`;
+  }
+
+  if (!wsConnected) {
+    card.className = 'card situation-card warn';
+    badge.className = 'pill warn'; badge.textContent = 'KONEKSI WEB';
+    head.textContent = 'Website Belum Terhubung ke Server MQTT';
+    desc.textContent = cfg.pass
+      ? 'Mencoba menyambungkan ulang ke EMQX Cloud. Pastikan koneksi internet HP/laptop aktif.'
+      : 'Klik tombol kunci (🔑) di pojok kanan atas untuk memasukkan password web_dashboard EMQX Cloud.';
+    return;
+  }
+
+  if (espLwtStatus === 'offline') {
+    card.className = 'card situation-card danger';
+    badge.className = 'pill bad'; badge.textContent = 'ESP32 OFFLINE';
+    head.textContent = 'Perangkat ESP32 Tidak Aktif / Mati Listrik';
+    desc.textContent = 'Broker tidak menerima sinyal dari inkubator. Kemungkinan listrik rumah padam atau WiFi rumah terputus. Saat menyala kembali, ESP32 otomatis menyinkronkan waktu NTP.';
+    return;
+  }
+
+  if (!latestData) {
+    card.className = 'card situation-card warn';
+    badge.className = 'pill info'; badge.textContent = 'MENUNGGU';
+    head.textContent = 'Terhubung ke Broker — Menunggu Data ESP32';
+    desc.textContent = 'Server EMQX Cloud sudah siap. Nyalakan ESP32 di inkubator agar data sensor muncul secara real-time.';
+    return;
+  }
+
+  const d = latestData;
+  if (!d.sensor_ok) {
+    card.className = 'card situation-card danger';
+    badge.className = 'pill bad'; badge.textContent = 'SENSOR ERROR';
+    head.textContent = 'PERINGATAN: Sensor DHT22 Gagal Terbaca!';
+    desc.textContent = 'Pemanas otomatis dimatikan (servo 0°) demi mencegah telur matang. Periksa kabel data DHT22 pada pin GPIO 15.';
+    return;
+  }
+
+  if (d.suhu >= 40.5 || d.status_suhu === 'Terlalu panas') {
+    card.className = 'card situation-card danger';
+    badge.className = 'pill bad'; badge.textContent = 'OVERHEAT';
+    head.textContent = `BAHAYA: Suhu Terlalu Tinggi (${Number(d.suhu).toFixed(1)}°C)!`;
+    desc.textContent = 'Sistem memutus daya pemanas ke 0°. Buka sedikit celah tutup boks sterofoam selama 1–2 menit dan cek sambungan servo dimmer.';
+    return;
+  }
+
+  if (!d.alat_on) {
+    card.className = 'card situation-card warn';
+    badge.className = 'pill warn'; badge.textContent = 'MODE OFF';
+    head.textContent = 'Pemanas Dimatikan Manual (OFF)';
+    desc.textContent = 'Sensor tetap memantau suhu dan kelembapan, namun lampu pemanas dipadamkan. Buka tab Kontrol untuk menyalakan kembali.';
+    return;
+  }
+
+  const warnings = [];
+  if (d.status_suhu === 'Terlalu dingin') {
+    warnings.push(`suhu masih rendah (${Number(d.suhu).toFixed(1)}°C vs target ${d.target_suhu}°C)`);
+  }
+  if (d.status_hum === 'Terlalu rendah') {
+    warnings.push(`kelembapan rendah (${Math.round(d.kelembaban)}% vs target ${d.target_hum}% — tambah air hangat/spons basah)`);
+  } else if (d.status_hum === 'Terlalu tinggi') {
+    warnings.push(`kelembapan terlalu tinggi (${Math.round(d.kelembaban)}% vs target ${d.target_hum}% — buka sedikit lubang ventilasi)`);
+  }
+  if (d.override !== null && d.override !== undefined) {
+    warnings.push(`servo sedang dikunci manual pada ${d.override}°`);
+  }
+
+  if (warnings.length > 0) {
+    card.className = 'card situation-card warn';
+    badge.className = 'pill warn'; badge.textContent = 'PERHATIAN';
+    head.textContent = 'Sistem Berjalan dengan Catatan Penyesuaian';
+    desc.textContent = 'Perhatikan kondisi berikut: ' + warnings.join('; ') + '.';
+  } else {
+    card.className = 'card situation-card';
+    badge.className = 'pill ok'; badge.textContent = 'NORMAL';
+    head.textContent = 'Sistem Berjalan Normal & Stabil';
+    desc.textContent = `Suhu terjaga di ${Number(d.suhu).toFixed(1)}°C (target ${d.target_suhu}°C) dan kelembapan ${Math.round(d.kelembaban)}% (target ${d.target_hum}%). Pemanas beroperasi otomatis pada intensitas ${d.dimmer}%.`;
+  }
+}
+
+// =====================================================================
+//  EGG RACK TURNING REMINDER (DAYS 1-18 vs LOCKDOWN 19-21)
+// =====================================================================
+function catatGeserRak() {
+  const now = Date.now();
+  const wib = getWibParts(new Date(now));
+  if (rackState.todayDate !== wib.dateStr) {
+    rackState.todayDate = wib.dateStr;
+    rackState.todayCount = 0;
+  }
+  const arahDitarik = rackState.nextDir || 'Kiri (Sisi X)';
+  rackState.todayCount++;
+  rackState.lastTurnTs = now;
+  rackState.nextDir = arahDitarik.includes('Kiri') ? 'Kanan (Sisi O)' : 'Kiri (Sisi X)';
+  saveJSON(STORE_KEYS.RACK, rackState);
+
+  pushEventLog(wib.timeStr, `Rak geser ditarik: ${arahDitarik} (ke-${rackState.todayCount} hari ini)`, 'info');
+  updateRackUI(latestData ? latestData.hari : 1);
+}
+
+function updateRackUI(hariInkubasi = 1) {
+  const card = document.getElementById('rackCard');
+  const activeBody = document.getElementById('rackActiveBody');
+  const lockBody = document.getElementById('rackLockdownBody');
+
+  if (hariInkubasi >= 19) {
+    card.className = 'card rack-card lockdown';
+    activeBody.style.display = 'none';
+    lockBody.style.display = 'block';
+    return;
+  }
+
+  activeBody.style.display = 'block';
+  lockBody.style.display = 'none';
+
+  const now = Date.now();
+  const wibNow = getWibParts(new Date(now));
+  if (rackState.todayDate !== wibNow.dateStr) {
+    rackState.todayDate = wibNow.dateStr;
+    rackState.todayCount = 0;
+    saveJSON(STORE_KEYS.RACK, rackState);
+  }
+
+  document.getElementById('rackNextDir').textContent = `Berikutnya: Tali ${rackState.nextDir}`;
+  document.getElementById('rackCountToday').textContent = `Hari ini: ${rackState.todayCount}x geser`;
+
+  const cdEl = document.getElementById('rackCountdown');
+  const lastEl = document.getElementById('rackLastInfo');
+
+  if (!rackState.lastTurnTs) {
+    card.className = 'card rack-card due';
+    cdEl.textContent = 'Siap Digeser Sekarang';
+    cdEl.style.color = 'var(--orange)';
+    lastEl.textContent = 'Terakhir digeser: Belum ada catatan';
+    return;
+  }
+
+  const lastWib = getWibParts(new Date(rackState.lastTurnTs));
+  lastEl.textContent = `Terakhir digeser: Pukul ${lastWib.hmStr} WIB`;
+
+  const intervalMs = (rackState.intervalHours || 6) * 3600 * 1000;
+  const dueTs = rackState.lastTurnTs + intervalMs;
+  const diff = dueTs - now;
+
+  if (diff <= 0) {
+    card.className = 'card rack-card due';
+    cdEl.textContent = 'WAKTUNYA GESER RAK!';
+    cdEl.style.color = 'var(--red)';
+  } else {
+    card.className = 'card rack-card';
+    cdEl.style.color = 'var(--text)';
+    const h = Math.floor(diff / 3600000);
+    const m = Math.floor((diff % 3600000) / 60000);
+    const s = Math.floor((diff % 60000) / 1000);
+    cdEl.textContent = `${String(h).padStart(2,'0')}j ${String(m).padStart(2,'0')}m ${String(s).padStart(2,'0')}d`;
+  }
+}
+
+// =====================================================================
+//  EVENT LOGS & TABLES
+// =====================================================================
+function pushEventLog(jam, msg, type = 'info') {
+  eventLogs.unshift({
+    date: getWibParts().dateStr,
+    jam, msg, type
+  });
+  if (eventLogs.length > 150) eventLogs.pop();
+  saveJSON(STORE_KEYS.EVENTS, eventLogs);
+  renderHistoryTables();
+}
+
+function hapusLogLokal() {
+  if (confirm('Hapus daftar riwayat event di browser ini?')) {
+    eventLogs = [];
+    saveJSON(STORE_KEYS.EVENTS, eventLogs);
+    renderHistoryTables();
+  }
+}
+
+function renderHistoryTables() {
+  document.getElementById('storageStatsBadge').textContent =
+    `${samples.length} titik · ${Object.keys(hourlyLogs).length} jam`;
+
+  // Event List
+  const evEl = document.getElementById('eventList');
+  if (!eventLogs.length) {
+    evEl.innerHTML = '<p class="muted">Belum ada catatan kejadian.</p>';
+  } else {
+    evEl.innerHTML = eventLogs.slice(0, 40).map(e => {
+      const cls = e.type === 'danger' ? 'bad' : (e.type === 'warn' ? 'warn' : 'info');
+      return `<div class="event-row">
+        <span class="event-time">${e.jam}</span>
+        <span><span class="pill ${cls}">${e.type.toUpperCase()}</span> ${e.msg}</span>
+      </div>`;
+    }).join('');
+  }
+
+  // Hourly Table
+  const hBody = document.getElementById('hourlyTableBody');
+  const keys = Object.keys(hourlyLogs).sort().reverse();
+  if (!keys.length) {
+    hBody.innerHTML = '<tr><td colspan="5" class="muted">Belum ada rekap per jam.</td></tr>';
+  } else {
+    hBody.innerHTML = keys.slice(0, 24).map(k => {
+      const r = hourlyLogs[k];
+      const avgT = (r.sumT / r.count).toFixed(1);
+      const avgH = Math.round(r.sumH / r.count);
+      const avgD = Math.round(r.sumDim / r.count);
+      return `<tr>
+        <td>${r.hourKey.slice(5)}</td>
+        <td>H-${r.hari}</td>
+        <td><strong>${avgT}°</strong> <span class="muted">(${r.minT.toFixed(1)}–${r.maxT.toFixed(1)})</span></td>
+        <td>${avgH}%</td>
+        <td>${avgD}%</td>
+      </tr>`;
+    }).join('');
+  }
+}
+
+// =====================================================================
+//  CSV EXPORT (PER JAM / PER HARI / DETAIL / EVENTS)
+// =====================================================================
+function downloadCSV(mode) {
+  let csv = '\uFEFF'; // UTF-8 BOM untuk Excel
+  let filename = `inkubator_${mode}_${getWibParts().dateStr}.csv`;
+
+  if (mode === 'hourly') {
+    csv += 'Waktu_Jam_WIB,Tanggal,Hari_Ke,Suhu_Rata_C,Suhu_Min_C,Suhu_Maks_C,Target_Suhu_C,Kelembapan_Rata_Persen,Target_Hum_Persen,Dimmer_Rata_Persen,Jumlah_Sampel\n';
+    Object.keys(hourlyLogs).sort().forEach(k => {
+      const r = hourlyLogs[k];
+      csv += `${r.hourKey},${r.date},${r.hari},${(r.sumT/r.count).toFixed(2)},${r.minT.toFixed(1)},${r.maxT.toFixed(1)},${r.tgtT},${(r.sumH/r.count).toFixed(1)},${r.tgtH},${Math.round(r.sumDim/r.count)},${r.count}\n`;
+    });
+  } else if (mode === 'daily') {
+    csv += 'Hari_Ke,Tanggal,Suhu_Rata_C,Suhu_Min_C,Suhu_Maks_C,Kelembapan_Rata_Persen,Kelembapan_Min,Kelembapan_Maks,Dimmer_Rata_Persen,Total_Mati_Listrik_Menit\n';
+    Object.keys(dailyLogs).sort().forEach(k => {
+      const r = dailyLogs[k];
+      const downMin = outageLogs.filter(o => o.date === r.date).reduce((a, b) => a + b.durMin, 0);
+      csv += `${r.hari},${r.date},${(r.sumT/r.count).toFixed(2)},${r.minT.toFixed(1)},${r.maxT.toFixed(1)},${(r.sumH/r.count).toFixed(1)},${Math.round(r.minH)},${Math.round(r.maxH)},${Math.round(r.sumDim/r.count)},${downMin}\n`;
+    });
+  } else if (mode === 'raw') {
+    csv += 'Tanggal,Jam_WIB,Hari_Ke,Suhu_C,Target_Suhu_C,Kelembapan_Persen,Target_Hum_Persen,Dimmer_Persen,Sudut_Servo\n';
+    samples.forEach(s => {
+      csv += `${s.date},${s.wib},${s.hari},${s.suhu.toFixed(1)},${s.tgtSuhu.toFixed(1)},${s.hum.toFixed(1)},${s.tgtHum},${s.dimmer},${s.servo}\n`;
+    });
+  } else if (mode === 'events') {
+    csv += 'Tanggal,Jam_WIB,Tipe,Keterangan\n';
+    eventLogs.forEach(e => {
+      csv += `${e.date},${e.jam},${e.type},"${String(e.msg).replace(/"/g, '""')}"\n`;
+    });
+  }
+
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  link.click();
+}
+
+// =====================================================================
+//  HTML5 CANVAS CHARTS WITH TARGET LINES & HOVER TOOLTIP
+// =====================================================================
+function drawChartWithTarget({ canvasId, tipId, values, targets, labels, color, fillColor, targetColor, unit, fixedDec }) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 320;
+  const h = canvas.clientHeight || 195;
+  if (w <= 0 || h <= 0) return;
+
+  if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+  }
+
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const isDark = rootEl.getAttribute('data-theme') === 'dark';
+  const validVals = values.filter(v => v !== null && v !== undefined && !isNaN(v));
+  const validTgts = (targets || []).filter(v => v !== null && v !== undefined && !isNaN(v));
+
+  if (validVals.length < 2) {
+    ctx.fillStyle = isDark ? '#94a3b8' : '#64748b';
+    ctx.font = '12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Menunggu minimal 2 titik data...', w / 2, h / 2);
+    ctx.restore();
+    return;
+  }
+
+  const allNums = validVals.concat(validTgts);
+  let min = Math.min(...allNums);
+  let max = Math.max(...allNums);
+  const padRange = unit === '°' ? 0.4 : 4;
+  min -= padRange;
+  max += padRange;
+  if (min === max) { min -= 1; max += 1; }
+
+  const padL = 40, padR = 14, padT = 16, padB = 24;
+  const pw = w - padL - padR;
+  const ph = h - padT - padB;
+
+  // Grid horizontal
+  ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.06)';
+  ctx.fillStyle = isDark ? '#94a3b8' : '#64748b';
+  ctx.font = '10px -apple-system, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 1;
+
+  for (let i = 0; i <= 3; i++) {
+    const yVal = min + (max - min) * (i / 3);
+    const y = padT + ph - ph * (i / 3);
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(w - padR, y);
+    ctx.stroke();
+    ctx.fillText(yVal.toFixed(fixedDec) + unit, padL - 6, y);
+  }
+
+  const stepX = pw / (values.length - 1);
+  const coords = [];
+  for (let i = 0; i < values.length; i++) {
+    const x = padL + i * stepX;
+    const y = padT + ph - ((values[i] - min) / (max - min)) * ph;
+    const ty = (targets && targets[i] !== undefined)
+      ? padT + ph - ((targets[i] - min) / (max - min)) * ph
+      : null;
+    coords.push({ x, y, ty, val: values[i], tgt: targets ? targets[i] : null, lbl: labels[i] });
+  }
+
+  // Area under actual line
+  ctx.beginPath();
+  ctx.moveTo(coords[0].x, coords[0].y);
+  for (let i = 1; i < coords.length; i++) ctx.lineTo(coords[i].x, coords[i].y);
+  ctx.lineTo(coords[coords.length - 1].x, padT + ph);
+  ctx.lineTo(coords[0].x, padT + ph);
+  ctx.closePath();
+  ctx.fillStyle = fillColor;
+  ctx.fill();
+
+  // Dashed Target Line
+  if (validTgts.length > 0 && coords[0].ty !== null) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.setLineDash([6, 4]);
+    ctx.moveTo(coords[0].x, coords[0].ty);
+    for (let i = 1; i < coords.length; i++) {
+      if (coords[i].ty !== null) ctx.lineTo(coords[i].x, coords[i].ty);
+    }
+    ctx.strokeStyle = targetColor;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    // Target badge label on right end
+    const lastTgt = coords[coords.length - 1];
+    ctx.fillStyle = targetColor;
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(`Target ${Number(lastTgt.tgt).toFixed(fixedDec)}${unit}`, w - padR, Math.max(padT + 8, lastTgt.ty - 8));
+  }
+
+  // Main Actual Line
+  ctx.beginPath();
+  ctx.moveTo(coords[0].x, coords[0].y);
+  for (let i = 1; i < coords.length; i++) ctx.lineTo(coords[i].x, coords[i].y);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.5;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  // Last point dot
+  const last = coords[coords.length - 1];
+  ctx.beginPath();
+  ctx.arc(last.x, last.y, 4, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.strokeStyle = isDark ? '#151f32' : '#ffffff';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // X-axis first & last time labels
+  ctx.fillStyle = isDark ? '#94a3b8' : '#64748b';
+  ctx.font = '10px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(coords[0].lbl || '', padL, h - 7);
+  ctx.textAlign = 'right';
+  ctx.fillText(last.lbl || '', w - padR, h - 7);
+
+  ctx.restore();
+
+  chartMeta[canvasId] = { coords, tipId, unit, fixedDec };
+}
+
+function bindChartHover(canvasId) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const handler = (clientX) => {
+    const meta = chartMeta[canvasId];
+    if (!meta || !meta.coords.length) return;
+    const rect = canvas.getBoundingClientRect();
+    const rx = clientX - rect.left;
+    let nearest = meta.coords[0];
+    let minD = Math.abs(rx - nearest.x);
+    for (const c of meta.coords) {
+      const d = Math.abs(rx - c.x);
+      if (d < minD) { minD = d; nearest = c; }
+    }
+    const tip = document.getElementById(meta.tipId);
+    const tgtStr = nearest.tgt !== null && nearest.tgt !== undefined
+      ? ` | Tgt: ${Number(nearest.tgt).toFixed(meta.fixedDec)}${meta.unit}` : '';
+    tip.textContent = `${nearest.lbl} → ${Number(nearest.val).toFixed(meta.fixedDec)}${meta.unit}${tgtStr}`;
+    tip.style.opacity = '1';
+  };
+  canvas.addEventListener('mousemove', e => handler(e.clientX));
+  canvas.addEventListener('touchmove', e => { if (e.touches[0]) handler(e.touches[0].clientX); }, { passive: true });
+  canvas.addEventListener('mouseleave', () => {
+    const meta = chartMeta[canvasId];
+    if (meta) document.getElementById(meta.tipId).style.opacity = '0';
+  });
+}
+
+function renderAllCharts() {
+  const recent = samples.slice(-60);
+  const labels = recent.map(s => s.wib);
+
+  drawChartWithTarget({
+    canvasId: 'chartSuhu', tipId: 'tipSuhu',
+    values: recent.map(s => s.suhu),
+    targets: recent.map(s => s.tgtSuhu),
+    labels, color: '#3b82f6', fillColor: 'rgba(59,130,246,0.14)',
+    targetColor: '#ef4444', unit: '°', fixedDec: 1
+  });
+
+  drawChartWithTarget({
+    canvasId: 'chartHum', tipId: 'tipHum',
+    values: recent.map(s => s.hum),
+    targets: recent.map(s => s.tgtHum),
+    labels, color: '#22c55e', fillColor: 'rgba(34,197,94,0.14)',
+    targetColor: '#8b5cf6', unit: '%', fixedDec: 0
+  });
+
+  drawChartWithTarget({
+    canvasId: 'chartDimmer', tipId: 'tipDimmer',
+    values: recent.map(s => s.dimmer),
+    targets: [],
+    labels, color: '#f59e0b', fillColor: 'rgba(245,158,11,0.15)',
+    targetColor: '#f59e0b', unit: '%', fixedDec: 0
+  });
+}
+
+// =====================================================================
+//  DEMO DATA HELPER (UNTUK UJI UI & CSV)
+// =====================================================================
+function isiDataDemo() {
+  const now = Date.now();
+  samples = [];
+  for (let i = 30; i >= 0; i--) {
+    const t = now - i * 60000;
+    const wib = getWibParts(new Date(t));
+    const suhu = 37.5 + Math.sin(i / 4) * 0.35;
+    const hum = 56 + Math.cos(i / 5) * 3;
+    const dimmer = Math.round(45 - Math.sin(i / 4) * 12);
+    samples.push({
+      ts: t, wib: wib.hmStr, date: wib.dateStr, hari: 1,
+      suhu: Number(suhu.toFixed(1)), tgtSuhu: 37.8,
+      hum: Math.round(hum), tgtHum: 55,
+      dimmer, servo: Math.round(dimmer * 1.8)
+    });
+  }
+  saveJSON(STORE_KEYS.SAMPLES, samples);
+  renderAllCharts();
+  renderHistoryTables();
+  alert('Data simulasi 30 menit berhasil dimuat ke grafik!');
+}
+
+function hapusDataDemo() {
+  if (confirm('Hapus seluruh riwayat sampel, per jam, per hari, dan outage di browser ini?')) {
+    samples = []; hourlyLogs = {}; dailyLogs = {}; eventLogs = []; outageLogs = [];
+    saveJSON(STORE_KEYS.SAMPLES, samples);
+    saveJSON(STORE_KEYS.HOURLY, hourlyLogs);
+    saveJSON(STORE_KEYS.DAILY, dailyLogs);
+    saveJSON(STORE_KEYS.EVENTS, eventLogs);
+    saveJSON(STORE_KEYS.OUTAGES, outageLogs);
+    renderAllCharts();
+    renderHistoryTables();
+    evaluateSituation();
+  }
+}
+
+// =====================================================================
+//  INIT & DOM READY HANDLER
+// =====================================================================
+function initApp() {
+  // 1. Terapkan tema yang tersimpan secara aman
+  applyTheme(loadJSON(STORE_KEYS.THEME, 'light'));
+
+  // 2. Event listener tombol ganti tema
+  const themeBtn = document.getElementById('themeBtn');
+  if (themeBtn) {
+    themeBtn.onclick = () => {
+      applyTheme(rootEl.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+    };
+  }
+
+  // 3. Event listener navigasi tab (Desktop & Mobile)
+  document.querySelectorAll('.nav-item, .d-nav-btn').forEach(btn => {
+    btn.onclick = () => switchPage(btn.dataset.page);
+  });
+
+  // 4. Event listener modal broker (tombol kunci & klik di luar modal)
+  const brokerBtn = document.getElementById('brokerModalBtn');
+  if (brokerBtn) {
+    brokerBtn.onclick = bukaModalBroker;
+  }
+  const brokerModal = document.getElementById('brokerModal');
+  if (brokerModal) {
+    brokerModal.addEventListener('click', (e) => {
+      if (e.target === brokerModal) {
+        tutupModalBroker();
+      }
+    });
+  }
+
+  // 5. Pengaturan pengingat rak geser telur
+  const rackSel = document.getElementById('rackIntervalSelect');
+  if (rackSel) {
+    rackSel.value = String(rackState.intervalHours || 6);
+    rackSel.onchange = () => {
+      rackState.intervalHours = parseInt(rackSel.value, 10) || 6;
+      saveJSON(STORE_KEYS.RACK, rackState);
+      updateRackUI(latestData ? latestData.hari : 1);
+    };
+  }
+
+  // 6. Listener grafik (resize & tooltip hover)
+  window.addEventListener('resize', renderAllCharts);
+  ['chartSuhu', 'chartHum', 'chartDimmer'].forEach(bindChartHover);
+
+  // 7. Interval timer hitung mundur pengingat rak (tiap 1 detik)
+  setInterval(() => {
+    updateRackUI(latestData ? latestData.hari : 1);
+  }, 1000);
+
+  // 8. Inisialisasi tampilan awal & koneksi MQTT
+  syncConfigInputs();
+  renderHistoryTables();
+  renderAllCharts();
+  updateRackUI(1);
+  evaluateSituation();
+  connectMQTT();
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initApp);
+} else {
+  initApp();
+}
+</script>
+</body>
+</html>
