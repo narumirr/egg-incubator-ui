@@ -1238,11 +1238,6 @@ function recordOutage(startMs, endMs) {
 
 function handleStatusPayload(d) {
   const now = Date.now();
-  // Deteksi gap offline jika browser sempat ditutup lalu ESP32 ternyata sempat mati > 15 menit
-  const prevSeen = parseInt(localStorage.getItem(STORE_KEYS.LAST_SEEN) || '0', 10);
-  if (prevSeen > 0 && (now - prevSeen) > 15 * 60 * 1000 && espLwtStatus === 'unknown') {
-    recordOutage(prevSeen, now);
-  }
   localStorage.setItem(STORE_KEYS.LAST_SEEN, String(now));
 
   if (espLwtStatus === 'offline' && activeOutageStart) {
@@ -1259,7 +1254,7 @@ function handleStatusPayload(d) {
   document.getElementById('d-target-suhu').textContent = Number(d.target_suhu || 37.8).toFixed(1);
   document.getElementById('d-target-hum').textContent = Math.round(d.target_hum || 55);
   document.getElementById('d-fase-nama').textContent = d.fase_nama || (d.fase === 2 ? 'Fase 2 (Lockdown)' : 'Fase 1 (Pengeraman)');
-  document.getElementById('d-jam-wib').textContent = (d.jam_wib || getWibParts().timeStr) + ' WIB';
+  document.getElementById('d-jam-wib').textContent = getWibParts().timeStr + ' WIB';
   document.getElementById('d-mulai-info').textContent = d.mulai_wib ? `Mulai: ${d.mulai_wib} WIB` : 'Sinkronisasi aktif';
 
   document.getElementById('d-dimmer').textContent = (d.dimmer ?? '--') + '%';
@@ -1602,10 +1597,13 @@ function pushEventLog(jam, msg, type = 'info') {
 }
 
 function hapusLogLokal() {
-  if (confirm('Hapus daftar riwayat event di browser ini?')) {
+  if (confirm('Hapus daftar riwayat event dan catatan offline di browser ini?')) {
     eventLogs = [];
+    outageLogs = [];
     saveJSON(STORE_KEYS.EVENTS, eventLogs);
+    saveJSON(STORE_KEYS.OUTAGES, outageLogs);
     renderHistoryTables();
+    evaluateSituation();
   }
 }
 
@@ -1974,8 +1972,14 @@ function initApp() {
   window.addEventListener('resize', renderAllCharts);
   ['chartSuhu', 'chartHum', 'chartDimmer'].forEach(bindChartHover);
 
-  // 7. Interval timer hitung mundur pengingat rak (tiap 1 detik)
+  // 7. Interval timer jam WIB & hitung mundur pengingat rak (tiap 1 detik)
+  const updateWibClock = () => {
+    const jamEl = document.getElementById('d-jam-wib');
+    if (jamEl) jamEl.textContent = getWibParts().timeStr + ' WIB';
+  };
+  updateWibClock();
   setInterval(() => {
+    updateWibClock();
     updateRackUI(latestData ? latestData.hari : 1);
   }, 1000);
 
