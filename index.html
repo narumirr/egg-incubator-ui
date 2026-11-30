@@ -990,12 +990,19 @@ let rackState = Object.assign({
   todayCount: 0
 }, loadJSON(STORE_KEYS.RACK, {}));
 
+const SUPABASE_CFG = {
+  URL: 'https://pgduktuaczxhwguyxqnl.supabase.co',
+  KEY: 'sb_publishable_iYTm3C65XIvaBKs-o0bCHg_23HKNGDH',
+  DEVICE_ID: 'a311a9fb-b8a7-4e48-b857-bdd19f92a070'
+};
+
 let mqttClient = null;
 let wsConnected = false;
 let espLwtStatus = 'unknown'; // 'online' | 'offline' | 'unknown'
 let lastPayloadTs = 0;
 let latestData = null;
 let activeOutageStart = null;
+let supabaseSynced = false;
 
 // =====================================================================
 //  THEME & NAVIGATION
@@ -1521,7 +1528,9 @@ function catatGeserRak() {
   rackState.nextDir = arahDitarik.includes('Kiri') ? 'Kanan (Sisi O)' : 'Kiri (Sisi X)';
   saveJSON(STORE_KEYS.RACK, rackState);
 
-  pushEventLog(wib.timeStr, `Rak geser ditarik: ${arahDitarik} (ke-${rackState.todayCount} hari ini)`, 'info');
+  const msg = `Rak geser ditarik: ${arahDitarik} (ke-${rackState.todayCount} hari ini)`;
+  pushEventLog(wib.timeStr, msg, 'info');
+  syncRackToSupabase(true, arahDitarik, rackState.todayCount, wib, msg);
   updateRackUI(latestData ? latestData.hari : 1);
 }
 
@@ -1609,7 +1618,7 @@ function hapusLogLokal() {
 
 function renderHistoryTables() {
   document.getElementById('storageStatsBadge').textContent =
-    `${samples.length} titik · ${Object.keys(hourlyLogs).length} jam`;
+    `${supabaseSynced ? '☁️ Supabase' : '💾 Lokal'} · ${samples.length} titik · ${Object.keys(hourlyLogs).length} jam`;
 
   // Event List
   const evEl = document.getElementById('eventList');
@@ -1648,33 +1657,288 @@ function renderHistoryTables() {
 }
 
 // =====================================================================
-//  CSV EXPORT (PER JAM / PER HARI / DETAIL / EVENTS)
+//  SUPABASE CLOUD HISTORY & SYNC
 // =====================================================================
-function downloadCSV(mode) {
+async function sbFetch(path, options = {}) {
+  const headers = Object.assign({
+    'apikey': SUPABASE_CFG.KEY,
+    'Content-Type': 'application/json'
+  }, options.headers || {});
+  const res = await fetch(`${SUPABASE_CFG.URL}/rest/v1/${path}`, Object.assign({}, options, { headers }));
+  if (!res.ok) {
+    const errTxt = await res.text().catch(() => res.statusText);
+    throw new Error(`Supabase ${res.status}: ${errTxt}`);
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+
+function mapTelemetryRow(r) {
+  const recAt = new Date(r.recorded_at);
+  const wib = getWibParts(recAt);
+  const wibStr = r.recorded_at_wib || '';
+  return {
+    ts: recAt.getTime(),
+    wib: wibStr.length >= 16 ? wibStr.slice(11, 16) : wib.hmStr,
+    date: wibStr.length >= 10 ? wibStr.slice(0, 10) : wib.dateStr,
+    hari: Number(r.hari || 1),
+    suhu: Number(r.suhu),
+    tgtSuhu: Number(r.target_suhu || 37.8),
+    hum: Number(r.kelembaban || 0),
+    tgtHum: Number(r.target_hum || 55),
+    dimmer: Number(r.dimmer || 0),
+    servo: Number(r.servo || 0)
+  };
+}
+
+function mapHourlyRow(r) {
+  const cnt = Math.max(1, Number(r.sample_count || 1));
+  const avgT = Number(r.suhu_avg || 0);
+  const avgH = Number(r.hum_avg || 0);
+  const avgD = Number(r.dimmer_avg || 0);
+  return {
+    hourKey: r.hour_key,
+    date: r.date_wib,
+    hari: Number(r.hari || 1),
+    count: cnt,
+    sumT: avgT * cnt,
+    minT: Number(r.suhu_min ?? avgT),
+    maxT: Number(r.suhu_max ?? avgT),
+    sumH: avgH * cnt,
+    minH: Number(r.hum_min ?? avgH),
+    maxH: Number(r.hum_max ?? avgH),
+    sumDim: avgD * cnt,
+    tgtT: Number(r.target_suhu || 37.8),
+    tgtH: Number(r.target_hum || 55)
+  };
+}
+
+function mapDailyRow(r) {
+  const cnt = Math.max(1, Number(r.sample_count || 1));
+  const avgT = Number(r.suhu_avg || 0);
+  const avgH = Number(r.hum_avg || 0);
+  const avgD = Number(r.dimmer_avg || 0);
+  return {
+    hari: Number(r.hari || 1),
+    date: r.date_wib,
+    count: cnt,
+    sumT: avgT * cnt,
+    minT: Number(r.suhu_min ?? avgT),
+    maxT: Number(r.suhu_max ?? avgT),
+    sumH: avgH * cnt,
+    minH: Number(r.hum_min ?? avgH),
+    maxH: Number(r.hum_max ?? avgH),
+    sumDim: avgD * cnt,
+    totalOutageMin: Number(r.total_outage_min || 0)
+  };
+}
+
+async function loadHistoryFromSupabase() {
+  const dev = SUPABASE_CFG.DEVICE_ID;
+  try {
+    const [telRows, hrRows, dayRows, evRows, outRows, rackRows, statusRows] = await Promise.all([
+      sbFetch(`telemetry?device_id=eq.${dev}&select=recorded_at,recorded_at_wib,hari,suhu,target_suhu,kelembaban,target_hum,dimmer,servo&order=recorded_at.desc&limit=120`),
+      sbFetch(`hourly_stats?device_id=eq.${dev}&order=hour_key.desc&limit=550`),
+      sbFetch(`daily_stats?device_id=eq.${dev}&order=date_wib.desc&limit=60`),
+      sbFetch(`events?device_id=eq.${dev}&order=event_time.desc&limit=150`),
+      sbFetch(`outages?device_id=eq.${dev}&is_ongoing=eq.false&order=started_at.desc&limit=60`),
+      sbFetch(`rack_state?device_id=eq.${dev}&limit=1`),
+      sbFetch(`device_status?device_id=eq.${dev}&limit=1`)
+    ]);
+
+    if (Array.isArray(telRows) && telRows.length > 0) {
+      samples = telRows.slice().reverse().map(mapTelemetryRow);
+      saveJSON(STORE_KEYS.SAMPLES, samples);
+    }
+
+    if (Array.isArray(hrRows) && hrRows.length > 0) {
+      const nextHourly = {};
+      hrRows.forEach(r => { nextHourly[r.hour_key] = mapHourlyRow(r); });
+      hourlyLogs = nextHourly;
+      saveJSON(STORE_KEYS.HOURLY, hourlyLogs);
+    }
+
+    if (Array.isArray(dayRows) && dayRows.length > 0) {
+      const nextDaily = {};
+      dayRows.forEach(r => { nextDaily[`Hari-${r.hari || 1}_${r.date_wib}`] = mapDailyRow(r); });
+      dailyLogs = nextDaily;
+      saveJSON(STORE_KEYS.DAILY, dailyLogs);
+    }
+
+    if (Array.isArray(evRows) && evRows.length > 0) {
+      eventLogs = evRows.map(e => ({
+        date: e.date_wib || getWibParts(new Date(e.event_time)).dateStr,
+        jam: e.event_time_wib || getWibParts(new Date(e.event_time)).timeStr,
+        msg: e.message,
+        type: e.type || 'info'
+      }));
+      saveJSON(STORE_KEYS.EVENTS, eventLogs);
+    }
+
+    if (Array.isArray(outRows)) {
+      outageLogs = outRows.map(o => ({
+        date: o.date_wib,
+        startStr: o.started_at_wib || '',
+        endStr: o.ended_at_wib || '',
+        durMin: Number(o.duration_minutes || 0),
+        durText: o.duration_text || ''
+      }));
+      saveJSON(STORE_KEYS.OUTAGES, outageLogs);
+    }
+
+    if (Array.isArray(rackRows) && rackRows.length > 0) {
+      const rs = rackRows[0];
+      const cloudTurnTs = rs.last_turn_at ? new Date(rs.last_turn_at).getTime() : null;
+      if (!rackState.lastTurnTs || (cloudTurnTs && cloudTurnTs >= rackState.lastTurnTs)) {
+        rackState = {
+          intervalHours: Number(rs.interval_hours || 6),
+          lastTurnTs: cloudTurnTs,
+          nextDir: rs.next_direction || 'Kiri (Sisi X)',
+          todayDate: rs.today_date || '',
+          todayCount: Number(rs.today_count || 0)
+        };
+        saveJSON(STORE_KEYS.RACK, rackState);
+        const rackSel = document.getElementById('rackIntervalSelect');
+        if (rackSel) rackSel.value = String(rackState.intervalHours);
+      }
+    }
+
+    if (Array.isArray(statusRows) && statusRows.length > 0 && !latestData) {
+      const st = statusRows[0];
+      if (st.suhu !== null && st.suhu !== undefined) {
+        document.getElementById('d-suhu').textContent = Number(st.suhu).toFixed(1) + '°';
+        document.getElementById('d-hum').textContent = st.kelembaban !== null ? Math.round(st.kelembaban) + '%' : '--%';
+        document.getElementById('d-target-suhu').textContent = Number(st.target_suhu || 37.8).toFixed(1);
+        document.getElementById('d-target-hum').textContent = Math.round(st.target_hum || 55);
+        document.getElementById('d-dimmer').textContent = (st.dimmer ?? '--') + '%';
+        document.getElementById('d-servo').textContent = (st.servo ?? '--') + '°';
+        if (st.hari) {
+          document.getElementById('d-hari').textContent = `Hari ${st.hari} / 21`;
+          document.getElementById('d-bar').style.width = Math.min(100, (st.hari / 21) * 100) + '%';
+        }
+        updateRackUI(st.hari || 1);
+      }
+    }
+
+    supabaseSynced = true;
+    renderAllCharts();
+    renderHistoryTables();
+    evaluateSituation();
+  } catch (err) {
+    console.warn('Supabase sync dilewati (pakai cache lokal):', err.message || err);
+    supabaseSynced = false;
+    renderHistoryTables();
+  }
+}
+
+async function syncRackToSupabase(isTurn, arahDitarik, countToday, wib, eventMsg) {
+  const dev = SUPABASE_CFG.DEVICE_ID;
+  const nowIso = new Date().toISOString();
+  try {
+    await sbFetch('rack_state?on_conflict=device_id', {
+      method: 'POST',
+      headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify({
+        device_id: dev,
+        interval_hours: rackState.intervalHours || 6,
+        last_turn_at: rackState.lastTurnTs ? new Date(rackState.lastTurnTs).toISOString() : null,
+        next_direction: rackState.nextDir || 'Kiri (Sisi X)',
+        today_date: rackState.todayDate || getWibParts().dateStr,
+        today_count: rackState.todayCount || 0,
+        updated_at: nowIso
+      })
+    });
+
+    if (isTurn) {
+      await Promise.all([
+        sbFetch('rack_turns', {
+          method: 'POST',
+          headers: { 'Prefer': 'return=minimal' },
+          body: JSON.stringify({
+            device_id: dev,
+            turned_at: nowIso,
+            turned_at_wib: wib.timeStr,
+            date_wib: wib.dateStr,
+            direction: arahDitarik,
+            turn_number_today: countToday
+          })
+        }),
+        sbFetch('events', {
+          method: 'POST',
+          headers: { 'Prefer': 'return=minimal' },
+          body: JSON.stringify({
+            device_id: dev,
+            event_time: nowIso,
+            event_time_wib: wib.timeStr,
+            date_wib: wib.dateStr,
+            type: 'info',
+            message: eventMsg
+          })
+        })
+      ]);
+    }
+  } catch (err) {
+    console.warn('Gagal sinkronisasi rak ke Supabase:', err.message || err);
+  }
+}
+
+// =====================================================================
+//  CSV EXPORT (PER JAM / PER HARI / DETAIL / EVENTS - DARI SUPABASE)
+// =====================================================================
+async function downloadCSV(mode) {
   let csv = '\uFEFF'; // UTF-8 BOM untuk Excel
   let filename = `inkubator_${mode}_${getWibParts().dateStr}.csv`;
+  const dev = SUPABASE_CFG.DEVICE_ID;
 
   if (mode === 'hourly') {
+    let rows = Object.values(hourlyLogs);
+    try {
+      const cloud = await sbFetch(`hourly_stats?device_id=eq.${dev}&order=hour_key.asc&limit=1000`);
+      if (Array.isArray(cloud) && cloud.length > 0) rows = cloud.map(mapHourlyRow);
+    } catch (e) {}
+    rows.sort((a, b) => a.hourKey.localeCompare(b.hourKey));
     csv += 'Waktu_Jam_WIB,Tanggal,Hari_Ke,Suhu_Rata_C,Suhu_Min_C,Suhu_Maks_C,Target_Suhu_C,Kelembapan_Rata_Persen,Target_Hum_Persen,Dimmer_Rata_Persen,Jumlah_Sampel\n';
-    Object.keys(hourlyLogs).sort().forEach(k => {
-      const r = hourlyLogs[k];
+    rows.forEach(r => {
       csv += `${r.hourKey},${r.date},${r.hari},${(r.sumT/r.count).toFixed(2)},${r.minT.toFixed(1)},${r.maxT.toFixed(1)},${r.tgtT},${(r.sumH/r.count).toFixed(1)},${r.tgtH},${Math.round(r.sumDim/r.count)},${r.count}\n`;
     });
   } else if (mode === 'daily') {
+    let rows = Object.values(dailyLogs);
+    try {
+      const cloud = await sbFetch(`daily_stats?device_id=eq.${dev}&order=date_wib.asc&limit=200`);
+      if (Array.isArray(cloud) && cloud.length > 0) rows = cloud.map(mapDailyRow);
+    } catch (e) {}
+    rows.sort((a, b) => a.date.localeCompare(b.date));
     csv += 'Hari_Ke,Tanggal,Suhu_Rata_C,Suhu_Min_C,Suhu_Maks_C,Kelembapan_Rata_Persen,Kelembapan_Min,Kelembapan_Maks,Dimmer_Rata_Persen,Total_Mati_Listrik_Menit\n';
-    Object.keys(dailyLogs).sort().forEach(k => {
-      const r = dailyLogs[k];
-      const downMin = outageLogs.filter(o => o.date === r.date).reduce((a, b) => a + b.durMin, 0);
+    rows.forEach(r => {
+      const localDown = outageLogs.filter(o => o.date === r.date).reduce((a, b) => a + b.durMin, 0);
+      const downMin = Math.max(Number(r.totalOutageMin || 0), localDown);
       csv += `${r.hari},${r.date},${(r.sumT/r.count).toFixed(2)},${r.minT.toFixed(1)},${r.maxT.toFixed(1)},${(r.sumH/r.count).toFixed(1)},${Math.round(r.minH)},${Math.round(r.maxH)},${Math.round(r.sumDim/r.count)},${downMin}\n`;
     });
   } else if (mode === 'raw') {
+    let rows = samples;
+    try {
+      const cloud = await sbFetch(`telemetry?device_id=eq.${dev}&select=recorded_at,recorded_at_wib,hari,suhu,target_suhu,kelembaban,target_hum,dimmer,servo&order=recorded_at.desc&limit=5000`);
+      if (Array.isArray(cloud) && cloud.length > 0) rows = cloud.slice().reverse().map(mapTelemetryRow);
+    } catch (e) {}
     csv += 'Tanggal,Jam_WIB,Hari_Ke,Suhu_C,Target_Suhu_C,Kelembapan_Persen,Target_Hum_Persen,Dimmer_Persen,Sudut_Servo\n';
-    samples.forEach(s => {
+    rows.forEach(s => {
       csv += `${s.date},${s.wib},${s.hari},${s.suhu.toFixed(1)},${s.tgtSuhu.toFixed(1)},${s.hum.toFixed(1)},${s.tgtHum},${s.dimmer},${s.servo}\n`;
     });
   } else if (mode === 'events') {
+    let rows = eventLogs;
+    try {
+      const cloud = await sbFetch(`events?device_id=eq.${dev}&order=event_time.desc&limit=1000`);
+      if (Array.isArray(cloud) && cloud.length > 0) {
+        rows = cloud.map(e => ({
+          date: e.date_wib || getWibParts(new Date(e.event_time)).dateStr,
+          jam: e.event_time_wib || getWibParts(new Date(e.event_time)).timeStr,
+          msg: e.message,
+          type: e.type || 'info'
+        }));
+      }
+    } catch (e) {}
     csv += 'Tanggal,Jam_WIB,Tipe,Keterangan\n';
-    eventLogs.forEach(e => {
+    rows.forEach(e => {
       csv += `${e.date},${e.jam},${e.type},"${String(e.msg).replace(/"/g, '""')}"\n`;
     });
   }
@@ -1964,6 +2228,7 @@ function initApp() {
     rackSel.onchange = () => {
       rackState.intervalHours = parseInt(rackSel.value, 10) || 6;
       saveJSON(STORE_KEYS.RACK, rackState);
+      syncRackToSupabase(false);
       updateRackUI(latestData ? latestData.hari : 1);
     };
   }
@@ -1983,12 +2248,13 @@ function initApp() {
     updateRackUI(latestData ? latestData.hari : 1);
   }, 1000);
 
-  // 8. Inisialisasi tampilan awal & koneksi MQTT
+  // 8. Inisialisasi tampilan awal, muat riwayat Supabase, & koneksi MQTT
   syncConfigInputs();
   renderHistoryTables();
   renderAllCharts();
   updateRackUI(1);
   evaluateSituation();
+  loadHistoryFromSupabase();
   connectMQTT();
 }
 
