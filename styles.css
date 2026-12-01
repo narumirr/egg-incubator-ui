@@ -841,6 +841,30 @@ body::before, [data-theme="dark"] body::before { display: none; }
   transform: rotate(-22deg);
   border-color: rgba(147, 197, 253, .14);
 }
+.egg-mid-one {
+  width: 112px;
+  height: 144px;
+  right: 344px;
+  bottom: -72px;
+  transform: rotate(-19deg);
+  border-color: rgba(226, 232, 240, .12);
+}
+.egg-mid-two {
+  width: 54px;
+  height: 72px;
+  right: 174px;
+  top: 34px;
+  transform: rotate(26deg);
+  border-color: rgba(147, 197, 253, .2);
+}
+.egg-ghost-left {
+  width: 74px;
+  height: 94px;
+  left: 42%;
+  top: -58px;
+  transform: rotate(-8deg);
+  border-color: rgba(226, 232, 240, .1);
+}
 .hero-orbit {
   border: 1px solid rgba(226, 232, 240, .14);
   border-radius: 50%;
@@ -876,6 +900,9 @@ body::before, [data-theme="dark"] body::before { display: none; }
 @media (max-width: 640px) {
   .egg-large { right: -21px; bottom: -120px; opacity: .9; }
   .egg-small { right: 136px; opacity: .72; }
+  .egg-mid-one { right: 132px; bottom: -84px; opacity: .6; }
+  .egg-mid-two { right: 90px; opacity: .55; }
+  .egg-ghost-left { left: 38%; opacity: .42; }
   .orbit-one { right: -102px; }
   .dot-one { right: 168px; }
   .dot-two { right: 122px; }
@@ -940,8 +967,10 @@ body::before, [data-theme="dark"] body::before { display: none; }
 .shell-frame.sidebar-collapsed .sidebar-toggle svg { transform: rotate(180deg); }
 
 @media (min-width: 901px) {
-  .app { height: calc(100dvh - 14px); margin-top: 14px; }
+  .app { height: 100dvh; margin-top: 0; }
   .shell, .shell-frame { height: 100%; }
+  .shell-frame { grid-template-rows: 58px minmax(0, 1fr); }
+  .shell-header { height: 58px; min-height: 58px; padding: 0 24px; }
 }
 
 /* The rack reminder is a timer, not a clipped chart ring. */
