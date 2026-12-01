@@ -67,13 +67,19 @@ let cfg = Object.assign({
 }, loadJSON(STORE_KEYS.CFG, {}));
 if (!cfg.pass) cfg.pass = 'dashboard2026';
 
+const DEFAULT_DEVICE_ID = 'a311a9fb-b8a7-4e48-b857-bdd19f92a070';
+
 let supabaseCfg = Object.assign({
   url: 'https://pgduktuaczxhwguyxqnl.supabase.co',
   publishableKey: 'sb_publishable_iYTm3C65XIvaBKs-o0bCHg_23HKNGDH',
+  deviceId: DEFAULT_DEVICE_ID,
   tableDeviceStatus: 'device_status',
   tableTelemetry: 'telemetry',
+  tableHourly: 'hourly_stats',
+  tableDaily: 'daily_stats',
   tableEvents: 'events',
   tableRack: 'rack_state',
+  tableRackTurns: 'rack_turns',
   tableOutages: 'outages',
   tableSubscribers: 'telegram_subscribers'
 }, loadJSON(STORE_KEYS.SUPABASE, {}));
@@ -81,10 +87,14 @@ let supabaseCfg = Object.assign({
 if (!supabaseCfg.url || supabaseCfg.url.trim() === '' || supabaseCfg.url.includes('[YOUR_PROJECT_REF]')) {
   supabaseCfg.url = 'https://pgduktuaczxhwguyxqnl.supabase.co';
 }
+if (!supabaseCfg.deviceId) supabaseCfg.deviceId = DEFAULT_DEVICE_ID;
 if (!supabaseCfg.tableDeviceStatus) supabaseCfg.tableDeviceStatus = 'device_status';
 if (!supabaseCfg.tableTelemetry || supabaseCfg.tableTelemetry === 'incubator_telemetry') supabaseCfg.tableTelemetry = 'telemetry';
+if (!supabaseCfg.tableHourly) supabaseCfg.tableHourly = 'hourly_stats';
+if (!supabaseCfg.tableDaily) supabaseCfg.tableDaily = 'daily_stats';
 if (!supabaseCfg.tableEvents || supabaseCfg.tableEvents === 'incubator_events') supabaseCfg.tableEvents = 'events';
 if (!supabaseCfg.tableRack || supabaseCfg.tableRack === 'incubator_rack_state') supabaseCfg.tableRack = 'rack_state';
+if (!supabaseCfg.tableRackTurns) supabaseCfg.tableRackTurns = 'rack_turns';
 if (!supabaseCfg.tableOutages || supabaseCfg.tableOutages === 'incubator_outages') supabaseCfg.tableOutages = 'outages';
 if (!supabaseCfg.tableSubscribers) supabaseCfg.tableSubscribers = 'telegram_subscribers';
 
@@ -104,9 +114,10 @@ let rackState = Object.assign({
   todayCount: 0
 }, loadJSON(STORE_KEYS.RACK, {}));
 
-let lastKnownDeviceId = '';
+let lastKnownDeviceId = supabaseCfg.deviceId || DEFAULT_DEVICE_ID;
 let supabaseClient = null;
 let dbConnected = false;
+let supabaseSynced = false;
 let isSyncingDb = false;
 let lastDbPushTs = 0;
 
@@ -302,15 +313,21 @@ async function tambahChatIdTelegram() {
   const exists = telegramSubscribers.some(s => String(s.chat_id) === String(chatId));
   if (exists) { showToast('Chat ID ini sudah ada dalam daftar!', 'warn'); return; }
   const newSub = { chat_id: chatId, catatan: catatan || 'Penerima', is_active: true, created_at: new Date().toISOString() };
-  const deviceId = (latestData && latestData.device_id) || 'a311a9fb-b8a7-4e48-b857-bdd19f92a070';
+  const deviceId = (latestData && latestData.device_id) || lastKnownDeviceId || DEFAULT_DEVICE_ID;
+  let savedToCloud = false;
   if (supabaseClient) {
     try {
       const { data, error } = await supabaseClient
         .from(supabaseCfg.tableSubscribers || 'telegram_subscribers')
         .insert([{ device_id: deviceId, chat_id: Number(chatId) || chatId, first_name: catatan || 'Penerima', role: 'admin', is_active: true }])
         .select();
-      if (error) { console.warn('Supabase insert subscriber error:', error); showToast('Gagal menyimpan Chat ID ke Supabase: ' + error.message, 'error'); return; }
-      if (data && data[0] && data[0].id) newSub.id = data[0].id;
+      if (error) {
+        console.warn('Supabase insert subscriber error:', error);
+        showToast('Disimpan lokal (Supabase telegram_subscribers belum siap: ' + error.message + ')', 'warn');
+      } else {
+        savedToCloud = true;
+        if (data && data[0] && data[0].id) newSub.id = data[0].id;
+      }
     } catch (e) { console.warn('Supabase insert subscriber exception:', e); }
   }
   telegramSubscribers.unshift(newSub);
@@ -318,7 +335,7 @@ async function tambahChatIdTelegram() {
   renderTelegramSubscribersList();
   inputId.value = '';
   if (inputNote) inputNote.value = '';
-  showToast(`Chat ID ${chatId} berhasil ditambahkan!`, 'success');
+  if (savedToCloud || !supabaseClient) showToast(`Chat ID ${chatId} berhasil ditambahkan!`, 'success');
   kirimPesanTelegram(chatId, `🎉 <b>Selamat!</b> Anda telah terdaftar sebagai penerima notifikasi Smart Egg Incubator. Ketik /status kapan saja untuk memantau suhu telur.`);
 }
 
@@ -476,8 +493,8 @@ function handleTelegramCommand(chatId, cmdText) {
     catatGeserRak();
     kirimPesanTelegram(chatId, `✅ <b>Rak geser telur berhasil dicatat telah digeser!</b> Hitung mundur diperbarui.`);
   } else if (cmd === '/alat') {
-    if (arg1 === 'on' || arg1 === '1') { kirimPerintah({ cmd: 'alat', val: 1 }); kirimPesanTelegram(chatId, `✅ <b>Pemanas inkubator dinyalakan (ON).</b>`); }
-    else if (arg1 === 'off' || arg1 === '0') { kirimPerintah({ cmd: 'alat', val: 0 }); kirimPesanTelegram(chatId, `⚠️ <b>Pemanas inkubator dimatikan manual (OFF).</b>`); }
+    if (arg1 === 'on' || arg1 === '1') { kirimPerintah({ cmd: 'power', val: 'on' }); kirimPesanTelegram(chatId, `✅ <b>Pemanas inkubator dinyalakan (ON).</b>`); }
+    else if (arg1 === 'off' || arg1 === '0') { kirimPerintah({ cmd: 'power', val: 'off' }); kirimPesanTelegram(chatId, `⚠️ <b>Pemanas inkubator dimatikan manual (OFF).</b>`); }
     else { kirimPesanTelegram(chatId, `Format salah. Gunakan <code>/alat on</code> atau <code>/alat off</code>`); }
   }
 }
@@ -494,23 +511,23 @@ function syncSupabaseInputs() {
   const mTbl = document.getElementById('mSbTable');
   if (sUrl) sUrl.value = supabaseCfg.url || '';
   if (sKey) sKey.value = supabaseCfg.publishableKey || '';
-  if (sTbl) sTbl.value = supabaseCfg.tableTelemetry || 'incubator_telemetry';
+  if (sTbl) sTbl.value = supabaseCfg.tableTelemetry || 'telemetry';
   if (mUrl) mUrl.value = supabaseCfg.url || '';
   if (mKey) mKey.value = supabaseCfg.publishableKey || '';
-  if (mTbl) mTbl.value = supabaseCfg.tableTelemetry || 'incubator_telemetry';
+  if (mTbl) mTbl.value = supabaseCfg.tableTelemetry || 'telemetry';
 }
 function bukaModalDB() { syncSupabaseInputs(); const modal = document.getElementById('dbModal'); if (modal && !modal.open) modal.showModal(); }
 function tutupModalDB() { const modal = document.getElementById('dbModal'); if (modal && modal.open) modal.close(); }
 function simpanDariModalDB() {
   supabaseCfg.url = (document.getElementById('mSbUrl').value || '').trim();
   supabaseCfg.publishableKey = (document.getElementById('mSbKey').value || '').trim();
-  supabaseCfg.tableTelemetry = (document.getElementById('mSbTable').value || 'incubator_telemetry').trim();
+  supabaseCfg.tableTelemetry = (document.getElementById('mSbTable').value || 'telemetry').trim();
   saveJSON(STORE_KEYS.SUPABASE, supabaseCfg); syncSupabaseInputs(); tutupModalDB(); initSupabase(true);
 }
 function simpanKonfigurasiSupabase() {
   supabaseCfg.url = (document.getElementById('cfgSbUrl').value || '').trim();
   supabaseCfg.publishableKey = (document.getElementById('cfgSbKey').value || '').trim();
-  supabaseCfg.tableTelemetry = (document.getElementById('cfgSbTable').value || 'incubator_telemetry').trim();
+  supabaseCfg.tableTelemetry = (document.getElementById('cfgSbTable').value || 'telemetry').trim();
   saveJSON(STORE_KEYS.SUPABASE, supabaseCfg); syncSupabaseInputs(); initSupabase(true);
 }
 function tarikDataLamaSupabaseManual() {
@@ -568,6 +585,7 @@ function normalizeTelemetryRow(r) {
     ntp_ok: r.ntp_ok !== undefined ? Boolean(r.ntp_ok) : true,
     fase_nama: r.fase_nama || (hari >= 19 ? 'Fase 2 (Lockdown)' : 'Fase 1 (Pengeraman)'),
     mulai_wib: r.mulai_wib || '',
+    bias: r.bias,
     jam_wib: r.jam_wib || (wib + ':00'),
     jam_ke: r.jam_ke || 0,
     total: r.total || r.total_hari || 21
@@ -608,7 +626,7 @@ function applyLatestDataToUI(d) {
   const suhuEl = document.getElementById('d-suhu');
   if (suhuEl) suhuEl.textContent = d.suhu !== null && d.suhu !== undefined ? Number(d.suhu).toFixed(1) : '--.-';
   document.getElementById('d-hum').textContent = d.hum !== null && d.hum !== undefined ? Math.round(Number(d.hum)) + '%' : '--%';
-  document.getElementById('d-target-suhu').textContent = Number(d.tgtSuhu).toFixed(1);
+  document.getElementById('d-target-suhu').textContent = `Target: ${Number(d.tgtSuhu).toFixed(1)}°C`;
   document.getElementById('d-target-hum').textContent = Math.round(Number(d.tgtHum));
   document.getElementById('d-fase-nama').textContent = d.fase_nama || (d.hari >= 19 ? 'Fase 2 (Lockdown)' : 'Fase 1 (Pengeraman)');
   document.getElementById('d-mulai-info').textContent = d.mulai_wib ? `Mulai: ${d.mulai_wib} WIB` : 'Sinkronisasi aktif';
@@ -638,17 +656,85 @@ function applyLatestDataToUI(d) {
   if (lblSuhu) lblSuhu.textContent = `Target: ${Number(d.tgtSuhu || 37.8).toFixed(1)}°C`;
   const lblHum = document.getElementById('lblChartTgtHum');
   if (lblHum) lblHum.textContent = `Target: ${Math.round(d.tgtHum || 55)}%`;
+  const sNtp = document.getElementById('s-ntp');
+  if (sNtp) sNtp.textContent = d.ntp_ok ? 'Tersinkronisasi (WIB)' : 'Mode RTC Offline';
+  const sBias = document.getElementById('s-bias');
+  if (sBias) sBias.textContent = d.bias !== undefined && d.bias !== null ? `${d.bias}°` : '—';
+  const sSensor = document.getElementById('s-sensor');
+  if (sSensor) sSensor.innerHTML = d.sensor_ok ? '<span class="pill ok">DHT22 Normal</span>' : '<span class="pill bad">DHT22 Error</span>';
+  const sMulai = document.getElementById('s-mulai');
+  if (sMulai) sMulai.textContent = d.mulai_wib ? `${d.mulai_wib} WIB` : '—';
+}
+
+function mapHourlyRow(r) {
+  const cnt = Math.max(1, Number(r.sample_count || 1));
+  const avgT = Number(r.suhu_avg || 0);
+  const avgH = Number(r.hum_avg || 0);
+  const avgD = Number(r.dimmer_avg || 0);
+  return {
+    hourKey: r.hour_key,
+    date: r.date_wib,
+    hari: Number(r.hari || 1),
+    count: cnt,
+    sumT: avgT * cnt,
+    minT: Number(r.suhu_min ?? avgT),
+    maxT: Number(r.suhu_max ?? avgT),
+    sumH: avgH * cnt,
+    minH: Number(r.hum_min ?? avgH),
+    maxH: Number(r.hum_max ?? avgH),
+    sumDim: avgD * cnt,
+    tgtT: Number(r.target_suhu || 37.8),
+    tgtH: Number(r.target_hum || 55)
+  };
+}
+
+function mapDailyRow(r) {
+  const cnt = Math.max(1, Number(r.sample_count || 1));
+  const avgT = Number(r.suhu_avg || 0);
+  const avgH = Number(r.hum_avg || 0);
+  const avgD = Number(r.dimmer_avg || 0);
+  return {
+    hari: Number(r.hari || 1),
+    date: r.date_wib,
+    count: cnt,
+    sumT: avgT * cnt,
+    minT: Number(r.suhu_min ?? avgT),
+    maxT: Number(r.suhu_max ?? avgT),
+    sumH: avgH * cnt,
+    minH: Number(r.hum_min ?? avgH),
+    maxH: Number(r.hum_max ?? avgH),
+    sumDim: avgD * cnt,
+    totalOutageMin: Number(r.total_outage_min || 0)
+  };
+}
+
+function extractWibHm(strVal, fallbackIso) {
+  if (typeof strVal === 'string' && strVal.trim()) {
+    const s = strVal.trim();
+    if (s.length >= 16) return s.slice(11, 16);
+    if (s.length >= 5) return s.slice(0, 5);
+  }
+  if (fallbackIso) return getWibParts(new Date(fallbackIso)).hmStr;
+  return '';
 }
 
 async function loadHistoricalDataFromSupabase(isManual = false) {
   if (!supabaseClient) return;
   isSyncingDb = true;
   try {
+    let dev = lastKnownDeviceId || supabaseCfg.deviceId || DEFAULT_DEVICE_ID;
     try {
-      const stRes = await supabaseClient.from(supabaseCfg.tableDeviceStatus || 'device_status').select('*').order('updated_at', { ascending: false }).limit(1);
+      const stRes = await supabaseClient
+        .from(supabaseCfg.tableDeviceStatus || 'device_status')
+        .select('*')
+        .order('updated_at', { ascending: false })
+        .limit(1);
       if (!stRes.error && stRes.data && stRes.data.length > 0) {
         const st = stRes.data[0];
-        if (st.device_id) lastKnownDeviceId = st.device_id;
+        if (st.device_id) {
+          lastKnownDeviceId = st.device_id;
+          dev = st.device_id;
+        }
         const statusSnapshot = {
           ts: st.last_payload_at ? new Date(st.last_payload_at).getTime() : Date.now(),
           device_id: st.device_id,
@@ -669,100 +755,119 @@ async function loadHistoricalDataFromSupabase(isManual = false) {
           ntp_ok: st.ntp_ok !== false,
           status_suhu: st.status_suhu || 'Normal',
           status_hum: st.status_hum || 'Normal',
-          status: st.status_sistem || 'Stabil di target'
+          status: st.status_sistem || 'Stabil di target',
+          bias: st.bias
         };
-        applyLatestDataToUI(statusSnapshot);
-        if (st.is_online !== undefined) { espLwtStatus = st.is_online ? 'online' : 'offline'; updateConnectionUI(); }
+        if (!latestData) {
+          applyLatestDataToUI(statusSnapshot);
+          if (st.is_online !== undefined) { espLwtStatus = st.is_online ? 'online' : 'offline'; updateConnectionUI(); }
+        }
       }
     } catch (eDev) { console.warn('Gagal memuat device_status:', eDev); }
-    const primaryTable = supabaseCfg.tableTelemetry || 'telemetry';
-    const fallbackTables = [primaryTable, 'telemetry', 'incubator_telemetry'];
-    let fetchedRows = null; let usedTable = primaryTable;
-    for (const tbl of fallbackTables) {
-      try {
-        const res = await supabaseClient.from(tbl).select('*').order('recorded_at', { ascending: false }).limit(1000);
-        if (!res.error && res.data && res.data.length > 0) { fetchedRows = res.data; usedTable = tbl; if (usedTable !== supabaseCfg.tableTelemetry) { supabaseCfg.tableTelemetry = usedTable; saveJSON(STORE_KEYS.SUPABASE, supabaseCfg); syncSupabaseInputs(); } break; }
-      } catch (errTbl) {}
-    }
-    if (fetchedRows && fetchedRows.length > 0) {
-      const normalized = fetchedRows.map(normalizeTelemetryRow).filter(r => !isNaN(r.suhu) && r.suhu > 0);
+
+    const tblTelemetry = supabaseCfg.tableTelemetry || 'telemetry';
+    const tblHourly = supabaseCfg.tableHourly || 'hourly_stats';
+    const tblDaily = supabaseCfg.tableDaily || 'daily_stats';
+    const tblEvents = supabaseCfg.tableEvents || 'events';
+    const tblOutages = supabaseCfg.tableOutages || 'outages';
+    const tblRack = supabaseCfg.tableRack || 'rack_state';
+
+    const [telRes, hrRes, dayRes, evRes, outRes, rackRes] = await Promise.all([
+      supabaseClient.from(tblTelemetry).select('recorded_at,recorded_at_wib,hari,suhu,target_suhu,kelembaban,target_hum,dimmer,servo,bias,ntp_ok,sensor_ok,status_suhu,status_hum,status_sistem,mode,alat_on,jam_ke,fase_nama').eq('device_id', dev).order('recorded_at', { ascending: false }).limit(120),
+      supabaseClient.from(tblHourly).select('*').eq('device_id', dev).order('hour_key', { ascending: false }).limit(550),
+      supabaseClient.from(tblDaily).select('*').eq('device_id', dev).order('date_wib', { ascending: false }).limit(60),
+      supabaseClient.from(tblEvents).select('*').eq('device_id', dev).order('event_time', { ascending: false }).limit(150),
+      supabaseClient.from(tblOutages).select('*').eq('device_id', dev).order('started_at', { ascending: false }).limit(60),
+      supabaseClient.from(tblRack).select('*').eq('device_id', dev).limit(1)
+    ]);
+
+    if (!telRes.error && Array.isArray(telRes.data) && telRes.data.length > 0) {
+      const normalized = telRes.data.map(normalizeTelemetryRow).filter(r => !isNaN(r.suhu) && r.suhu > 0);
       normalized.sort((a, b) => a.ts - b.ts);
       if (normalized.length > 0) {
-        const existingTs = new Set(samples.map(s => s.ts));
-        const combined = [...samples];
-        for (const r of normalized) { if (!existingTs.has(r.ts)) { combined.push(r); existingTs.add(r.ts); } }
-        combined.sort((a, b) => a.ts - b.ts);
-        samples = combined.slice(-2000); saveJSON(STORE_KEYS.SAMPLES, samples);
-        recomputeAggregationsFromSamples();
+        const latestDbTs = normalized[normalized.length - 1].ts;
+        const newerLocal = samples.filter(s => s.ts > latestDbTs + 15000);
+        samples = normalized.concat(newerLocal).slice(-2000);
+        saveJSON(STORE_KEYS.SAMPLES, samples);
         const latestFromDb = normalized[normalized.length - 1];
+        if (latestData && latestData.mulai_wib && !latestFromDb.mulai_wib) latestFromDb.mulai_wib = latestData.mulai_wib;
         if (!latestData || latestFromDb.ts >= (latestData.ts || 0)) { applyLatestDataToUI(latestFromDb); }
       }
     }
-    try {
-      const evRes = await supabaseClient.from(supabaseCfg.tableEvents || 'events').select('*').order('id', { ascending: false }).limit(100);
-      if (!evRes.error && evRes.data && evRes.data.length > 0) {
-        eventLogs = evRes.data.map(e => ({ date: e.date_wib || e.date || getWibParts(e.created_at ? new Date(e.created_at) : new Date()).dateStr, jam: e.event_time_wib || e.jam || getWibParts(e.created_at ? new Date(e.created_at) : new Date()).timeStr, msg: e.message || e.msg || '', type: e.type || 'info' }));
-        saveJSON(STORE_KEYS.EVENTS, eventLogs);
-      }
-    } catch (eEv) {}
-    try {
-      const outRes = await supabaseClient.from(supabaseCfg.tableOutages || 'outages').select('*').order('id', { ascending: false }).limit(60);
-      if (!outRes.error && outRes.data && outRes.data.length > 0) {
-        outageLogs = outRes.data.map(o => ({ date: o.date_wib || o.date, startStr: o.started_at_wib ? o.started_at_wib.slice(11, 16) : (o.start_str || o.startStr), endStr: o.ended_at_wib ? o.ended_at_wib.slice(11, 16) : (o.end_str || o.endStr), durMin: o.duration_minutes || o.dur_min || 0, durText: o.duration_text || o.dur_text || `${o.duration_minutes || 0} menit` }));
-        saveJSON(STORE_KEYS.OUTAGES, outageLogs);
-      }
-    } catch (eOut) {}
-    try {
-      const rackRes = await supabaseClient.from(supabaseCfg.tableRack || 'rack_state').select('*').order('updated_at', { ascending: false }).limit(1);
-      if (!rackRes.error && rackRes.data && rackRes.data.length > 0) {
-        const rk = rackRes.data[0];
-        rackState.intervalHours = rk.interval_hours || 8;
-        if (rk.last_turn_at) rackState.lastTurnTs = new Date(rk.last_turn_at).getTime();
-        else if (rk.last_turn_ts) rackState.lastTurnTs = Number(rk.last_turn_ts);
-        else rackState.lastTurnTs = 0;
-        if (rk.next_direction) rackState.nextDir = rk.next_direction;
-        else if (rk.next_dir) rackState.nextDir = rk.next_dir;
-        else rackState.nextDir = 'Kiri (Sisi X)';
+
+    if (!hrRes.error && Array.isArray(hrRes.data) && hrRes.data.length > 0) {
+      const nextHourly = {};
+      hrRes.data.forEach(r => { if (r.hour_key) nextHourly[r.hour_key] = mapHourlyRow(r); });
+      hourlyLogs = nextHourly;
+      saveJSON(STORE_KEYS.HOURLY, hourlyLogs);
+    } else if (samples.length > 0 && Object.keys(hourlyLogs).length === 0) {
+      recomputeAggregationsFromSamples();
+    }
+
+    if (!dayRes.error && Array.isArray(dayRes.data) && dayRes.data.length > 0) {
+      const nextDaily = {};
+      dayRes.data.forEach(r => { if (r.date_wib) nextDaily[`Hari-${r.hari || 1}_${r.date_wib}`] = mapDailyRow(r); });
+      dailyLogs = nextDaily;
+      saveJSON(STORE_KEYS.DAILY, dailyLogs);
+    }
+
+    if (!evRes.error && Array.isArray(evRes.data)) {
+      eventLogs = evRes.data.map(e => {
+        const refTs = e.event_time || e.created_at || Date.now();
+        return {
+          date: e.date_wib || e.date || getWibParts(new Date(refTs)).dateStr,
+          jam: e.event_time_wib || e.jam || getWibParts(new Date(refTs)).timeStr,
+          msg: e.message || e.msg || '',
+          type: e.type || 'info'
+        };
+      });
+      saveJSON(STORE_KEYS.EVENTS, eventLogs);
+    }
+
+    if (!outRes.error && Array.isArray(outRes.data)) {
+      outageLogs = outRes.data
+        .filter(o => o.is_ongoing !== true)
+        .map(o => ({
+          date: o.date_wib || (o.started_at ? getWibParts(new Date(o.started_at)).dateStr : ''),
+          startStr: extractWibHm(o.started_at_wib, o.started_at),
+          endStr: extractWibHm(o.ended_at_wib, o.ended_at),
+          durMin: Number(o.duration_minutes || 0),
+          durText: o.duration_text || `${o.duration_minutes || 0} menit`
+        }));
+      saveJSON(STORE_KEYS.OUTAGES, outageLogs);
+    }
+
+    if (!rackRes.error && Array.isArray(rackRes.data) && rackRes.data.length > 0) {
+      const rk = rackRes.data[0];
+      const cloudTurnTs = rk.last_turn_at ? new Date(rk.last_turn_at).getTime() : (rk.last_turn_ts ? Number(rk.last_turn_ts) : 0);
+      if (!rackState.lastTurnTs || (cloudTurnTs && cloudTurnTs >= rackState.lastTurnTs)) {
+        rackState.intervalHours = Number(rk.interval_hours || rackState.intervalHours || 6);
+        rackState.lastTurnTs = cloudTurnTs || 0;
+        rackState.nextDir = rk.next_direction || rk.next_dir || 'Kiri (Sisi X)';
         if (rk.today_date) rackState.todayDate = rk.today_date;
         if (rk.today_count !== undefined) rackState.todayCount = Number(rk.today_count);
         saveJSON(STORE_KEYS.RACK, rackState);
+        const rackSel = document.getElementById('rackIntervalSelect');
+        if (rackSel) rackSel.value = String(rackState.intervalHours);
       }
-    } catch (eRk) {}
-    dbConnected = true; updateDbStatusUI('online', `Tersinkron (${samples.length} data)`);
-    renderAllCharts(); renderHistoryTables(); updateRackUI(latestData ? latestData.hari : 3); evaluateSituation();
-    if (isManual) { showToast(`Berhasil memuat data lama! Dilanjutkan dari Hari ke-${latestData ? latestData.hari : 3}.`, 'success'); }
-  } catch (err) { console.error('Error loading Supabase history:', err); updateDbStatusUI('offline', 'Sinkron Gagal'); if (isManual) showToast('Gagal menarik data Supabase: ' + err.message, 'error'); }
+    }
+
+    dbConnected = true;
+    supabaseSynced = true;
+    updateDbStatusUI('online', `Tersinkron (${Object.keys(hourlyLogs).length} jam)`);
+    renderAllCharts();
+    renderHistoryTables();
+    updateRackUI(latestData ? latestData.hari : 1);
+    evaluateSituation();
+    if (isManual) { showToast(`Berhasil memuat riwayat dari Supabase (${Object.keys(hourlyLogs).length} jam tersimpan)!`, 'success'); }
+  } catch (err) {
+    console.error('Error loading Supabase history:', err);
+    supabaseSynced = false;
+    updateDbStatusUI('offline', 'Sinkron Gagal');
+    renderHistoryTables();
+    if (isManual) showToast('Gagal menarik data Supabase: ' + err.message, 'error');
+  }
   finally { isSyncingDb = false; }
-}
-function pushTelemetryToSupabase(d, nowMs) {
-  if (!supabaseClient || !supabaseCfg.url) return;
-  const wib = getWibParts(new Date(nowMs));
-  const payload = {
-    device_id: d.device_id || lastKnownDeviceId || 'a311a9fb-b8a7-4e48-b857-bdd19f92a070',
-    recorded_at: new Date(nowMs).toISOString(),
-    recorded_at_wib: `${wib.dateStr} ${wib.timeStr}`,
-    hari: d.hari || 1,
-    jam_ke: d.jam_ke || 0,
-    suhu: Number(d.suhu),
-    target_suhu: Number(d.target_suhu || 37.8),
-    kelembaban: Number(d.kelembaban ?? d.hum ?? 0),
-    target_hum: Number(d.target_hum || 55),
-    dimmer: Number(d.dimmer || 0),
-    servo: Number(d.servo || 0),
-    alat_on: d.alat_on !== false,
-    mode: d.mode || 'OTOMATIS',
-    status_sistem: d.status || d.status_sistem || '',
-    status_suhu: d.status_suhu || 'Normal',
-    status_hum: d.status_hum || 'Normal',
-    sensor_ok: d.sensor_ok !== false,
-    ntp_ok: d.ntp_ok !== false,
-    fase: d.hari >= 19 ? 2 : 1,
-    fase_nama: d.fase_nama || (d.hari >= 19 ? 'Fase 2 (Lockdown)' : 'Fase 1 (Pengeraman)')
-  };
-  supabaseClient.from(supabaseCfg.tableTelemetry || 'telemetry').insert([payload]).then(({ error }) => {
-    if (error) { console.warn('Supabase insert telemetry error:', error); }
-    else { updateDbStatusUI('online', `Tersinkron (${samples.length} data)`); }
-  }).catch(e => console.warn('Supabase insert telemetry exception:', e));
 }
 
 // =====================================================================
@@ -814,7 +919,7 @@ function connectMQTT() {
     const p = cfg.prefix;
     if (topic === `${p}/lwt`) { handleLwtUpdate(text.trim().toLowerCase()); }
     else if (topic === `${p}/status`) { try { const data = JSON.parse(text); handleStatusPayload(data); } catch (e) { console.error('Bad status JSON:', e); } }
-    else if (topic === `${p}/event`) { try { const ev = JSON.parse(text); pushEventLog(ev.jam || getWibParts().timeStr, ev.msg || text, ev.type || 'info'); } catch (e) { pushEventLog(getWibParts().timeStr, text, 'info'); } }
+    else if (topic === `${p}/event`) { try { const ev = JSON.parse(text); pushEventLog(ev.jam || getWibParts().timeStr, ev.msg || text, ev.type || 'info', true); } catch (e) { pushEventLog(getWibParts().timeStr, text, 'info', true); } }
   });
 }
 function kirimPerintah(obj) {
@@ -858,7 +963,7 @@ function handleLwtUpdate(raw) {
     if (espLwtStatus !== 'offline') {
       espLwtStatus = 'offline'; activeOutageStart = now;
       const wib = getWibParts(new Date(now));
-      pushEventLog(wib.timeStr, `ESP32 OFFLINE / Terputus sejak pukul ${wib.hmStr} WIB`, 'danger');
+      pushEventLog(wib.timeStr, `ESP32 OFFLINE / Terputus sejak pukul ${wib.hmStr} WIB`, 'danger', true);
       if (now - notifCooldowns.esp_offline > 120000) {
         notifCooldowns.esp_offline = now;
         kirimTelegramKeSemua(`🚨 <b>PERINGATAN: Inkubator OFFLINE / Listrik Padam!</b>\n\nWaktu: <b>${wib.timeStr} WIB</b>\nPerangkat ESP32 tidak merespons. Periksa sambungan listrik atau koneksi WiFi inkubator segera.`);
@@ -878,16 +983,8 @@ function recordOutage(startMs, endMs) {
   const entry = { date: sWib.dateStr, startStr: sWib.hmStr, endStr: eWib.hmStr, durMin: Math.round(durMs / 60000), durText };
   outageLogs.unshift(entry); if (outageLogs.length > 60) outageLogs.pop();
   saveJSON(STORE_KEYS.OUTAGES, outageLogs);
-  if (supabaseClient && supabaseCfg.url) {
-    supabaseClient.from(supabaseCfg.tableOutages || 'outages').insert([{
-      device_id: lastKnownDeviceId || 'a311a9fb-b8a7-4e48-b857-bdd19f92a070',
-      started_at_wib: `${entry.date} ${entry.startStr}:00`,
-      ended_at_wib: `${entry.date} ${entry.endStr}:00`,
-      duration_minutes: entry.durMin,
-      duration_text: entry.durText
-    }]).then(({ error }) => { if (error) console.warn('Supabase outage insert error:', error); }).catch(e => console.warn('Supabase outage insert exception:', e));
-  }
-  pushEventLog(eWib.timeStr, `Sistem kembali ONLINE setelah mati ${durText} (${sWib.hmStr} – ${eWib.hmStr} WIB)`, 'warn');
+  // Catatan outage & event LWT sudah disimpan 24 jam di Supabase oleh EMQX Webhook
+  pushEventLog(eWib.timeStr, `Sistem kembali ONLINE setelah mati ${durText} (${sWib.hmStr} – ${eWib.hmStr} WIB)`, 'warn', true);
   const now = Date.now();
   if (now - notifCooldowns.esp_online > 60000) {
     notifCooldowns.esp_online = now;
@@ -896,9 +993,6 @@ function recordOutage(startMs, endMs) {
 }
 function handleStatusPayload(d) {
   const now = Date.now();
-  const prevSeen = parseInt(localStorage.getItem(STORE_KEYS.LAST_SEEN) || '0', 10);
-  if (prevSeen > 0 && (now - prevSeen) > 15 * 60 * 1000 && espLwtStatus === 'unknown') { recordOutage(prevSeen, now); }
-  localStorage.setItem(STORE_KEYS.LAST_SEEN, String(now));
   if (espLwtStatus === 'offline' && activeOutageStart) { recordOutage(activeOutageStart, now); activeOutageStart = null; }
   espLwtStatus = 'online'; lastPayloadTs = now;
   if (d.device_id) lastKnownDeviceId = d.device_id;
@@ -932,7 +1026,6 @@ function recordTelemetryPoint(d, nowMs) {
     samples.push({ ts: nowMs, wib: wib.hmStr, date: wib.dateStr, hari: d.hari || 1, suhu: Number(d.suhu), tgtSuhu: Number(d.target_suhu || 37.8), hum: Number(d.kelembaban || 0), tgtHum: Number(d.target_hum || 55), dimmer: Number(d.dimmer || 0), servo: Number(d.servo || 0) });
     if (samples.length > 2000) samples.shift();
     saveJSON(STORE_KEYS.SAMPLES, samples);
-    pushTelemetryToSupabase(d, nowMs);
   }
   const hk = wib.hourStr;
   if (!hourlyLogs[hk]) {
@@ -1041,6 +1134,36 @@ function evaluateSituation() {
 // =====================================================================
 //  EGG RACK TURNING REMINDER
 // =====================================================================
+function syncRackStateToSupabase(isTurn = false, arahDitarik = '', countToday = 0, wib = null) {
+  if (!supabaseClient || !supabaseCfg.url) return;
+  const dev = lastKnownDeviceId || supabaseCfg.deviceId || DEFAULT_DEVICE_ID;
+  const nowIso = new Date().toISOString();
+  supabaseClient.from(supabaseCfg.tableRack || 'rack_state').upsert([{
+    device_id: dev,
+    interval_hours: rackState.intervalHours || 6,
+    last_turn_at: rackState.lastTurnTs ? new Date(rackState.lastTurnTs).toISOString() : null,
+    next_direction: rackState.nextDir || 'Kiri (Sisi X)',
+    today_date: rackState.todayDate || getWibParts().dateStr,
+    today_count: rackState.todayCount || 0,
+    updated_at: nowIso
+  }], { onConflict: 'device_id' }).then(({ error }) => {
+    if (error) console.warn('Supabase rack upsert error:', error);
+  }).catch(e => console.warn('Supabase rack upsert exception:', e));
+
+  if (isTurn && wib) {
+    supabaseClient.from(supabaseCfg.tableRackTurns || 'rack_turns').insert([{
+      device_id: dev,
+      turned_at: nowIso,
+      turned_at_wib: wib.timeStr,
+      date_wib: wib.dateStr,
+      direction: arahDitarik,
+      turn_number_today: countToday
+    }]).then(({ error }) => {
+      if (error) console.warn('Supabase rack_turns insert error:', error);
+    }).catch(() => {});
+  }
+}
+
 function catatGeserRak() {
   const now = Date.now(); const wib = getWibParts(new Date(now));
   if (rackState.todayDate !== wib.dateStr) { rackState.todayDate = wib.dateStr; rackState.todayCount = 0; }
@@ -1049,17 +1172,7 @@ function catatGeserRak() {
   rackState.nextDir = arahDitarik.includes('Kiri') ? 'Kanan (Sisi O)' : 'Kiri (Sisi X)';
   saveJSON(STORE_KEYS.RACK, rackState);
   pushEventLog(wib.timeStr, `Rak geser ditarik: ${arahDitarik} (ke-${rackState.todayCount} hari ini)`, 'info');
-  if (supabaseClient && supabaseCfg.url) {
-    supabaseClient.from(supabaseCfg.tableRack || 'rack_state').upsert([{
-      device_id: lastKnownDeviceId || 'a311a9fb-b8a7-4e48-b857-bdd19f92a070',
-      interval_hours: rackState.intervalHours,
-      last_turn_at: new Date(rackState.lastTurnTs).toISOString(),
-      next_direction: rackState.nextDir,
-      today_date: rackState.todayDate,
-      today_count: rackState.todayCount,
-      updated_at: new Date().toISOString()
-    }]).then(({ error }) => { if (error) console.warn('Supabase rack upsert error:', error); }).catch(e => console.warn('Supabase rack upsert exception:', e));
-  }
+  syncRackStateToSupabase(true, arahDitarik, rackState.todayCount, wib);
   updateRackUI(latestData ? latestData.hari : 1);
   showToast(`Rak berhasil dicatat telah ditarik ke ${arahDitarik}!`, 'success');
 }
@@ -1093,24 +1206,32 @@ function updateRackUI(hariInkubasi = 1) {
 // =====================================================================
 //  EVENT LOGS & TABLES
 // =====================================================================
-function pushEventLog(jam, msg, type = 'info') {
+function pushEventLog(jam, msg, type = 'info', skipSupabase = false) {
   const evObj = { date: getWibParts().dateStr, jam, msg, type };
   eventLogs.unshift(evObj); if (eventLogs.length > 150) eventLogs.pop();
   saveJSON(STORE_KEYS.EVENTS, eventLogs);
-  if (supabaseClient && supabaseCfg.url) {
-    const evPayload = { device_id: lastKnownDeviceId || 'a311a9fb-b8a7-4e48-b857-bdd19f92a070', event_time: new Date().toISOString(), event_time_wib: jam, date_wib: evObj.date, type: type || 'info', message: msg };
+  if (!skipSupabase && supabaseClient && supabaseCfg.url) {
+    const evPayload = { device_id: lastKnownDeviceId || supabaseCfg.deviceId || DEFAULT_DEVICE_ID, event_time: new Date().toISOString(), event_time_wib: jam, date_wib: evObj.date, type: type || 'info', message: msg };
     supabaseClient.from(supabaseCfg.tableEvents || 'events').insert([evPayload]).then(({ error }) => { if (error) console.warn('Supabase event insert error:', error); }).catch(e => console.warn('Supabase event insert exception:', e));
   }
   renderHistoryTables();
 }
 function hapusLogLokal() {
-  if (confirm('Hapus daftar riwayat event di browser ini?')) { eventLogs = []; saveJSON(STORE_KEYS.EVENTS, eventLogs); renderHistoryTables(); showToast('Log event lokal dibersihkan.', 'info'); }
+  if (confirm('Hapus daftar riwayat event dan catatan offline di browser ini?')) {
+    eventLogs = []; outageLogs = [];
+    saveJSON(STORE_KEYS.EVENTS, eventLogs);
+    saveJSON(STORE_KEYS.OUTAGES, outageLogs);
+    renderHistoryTables();
+    evaluateSituation();
+    showToast('Log event & offline lokal dibersihkan.', 'info');
+  }
 }
 function renderHistoryTables() {
-  document.getElementById('storageStatsBadge').textContent = `${samples.length} titik · ${Object.keys(hourlyLogs).length} jam`;
+  const badge = document.getElementById('storageStatsBadge');
+  if (badge) badge.textContent = `${supabaseSynced ? '☁️ Supabase' : '💾 Lokal'} · ${samples.length} titik · ${Object.keys(hourlyLogs).length} jam`;
   const evEl = document.getElementById('eventList');
   if (!eventLogs.length) { evEl.innerHTML = '<p class="muted">Belum ada catatan kejadian.</p>'; }
-  else { evEl.innerHTML = eventLogs.slice(0, 40).map(e => { const cls = e.type === 'danger' ? 'bad' : (e.type === 'warn' ? 'warn' : 'info'); return `<div class="event-row"><span class="event-time">${e.jam}</span><span><span class="pill ${cls}">${e.type.toUpperCase()}</span> ${e.msg}</span></div>`; }).join(''); }
+  else { evEl.innerHTML = eventLogs.slice(0, 40).map(e => { const cls = e.type === 'danger' ? 'bad' : (e.type === 'warn' ? 'warn' : 'info'); return `<div class="event-row"><span class="event-time">${escapeHtml(e.jam || '')}</span><span><span class="pill ${cls}">${escapeHtml((e.type || 'info').toUpperCase())}</span> ${escapeHtml(e.msg || '')}</span></div>`; }).join(''); }
   const hBody = document.getElementById('hourlyTableBody');
   const keys = Object.keys(hourlyLogs).sort().reverse();
   if (!keys.length) { hBody.innerHTML = '<tr><td colspan="5" class="muted">Belum ada rekap per jam.</td></tr>'; }
@@ -1118,17 +1239,78 @@ function renderHistoryTables() {
 }
 
 // =====================================================================
-//  CSV EXPORT
+//  CSV EXPORT (PER JAM / PER HARI / DETAIL / EVENTS - DARI SUPABASE)
 // =====================================================================
-function downloadCSV(mode) {
-  let csv = '\uFEFF'; let filename = `inkubator_${mode}_${getWibParts().dateStr}.csv`;
+async function downloadCSV(mode) {
+  let csv = '\uFEFF';
+  const filename = `inkubator_${mode}_${getWibParts().dateStr}.csv`;
+  const dev = lastKnownDeviceId || supabaseCfg.deviceId || DEFAULT_DEVICE_ID;
+  if (supabaseClient) showToast('Menyiapkan file CSV dari Supabase...', 'info');
+
   if (mode === 'hourly') {
+    let rows = Object.values(hourlyLogs);
+    if (supabaseClient) {
+      try {
+        const res = await supabaseClient.from(supabaseCfg.tableHourly || 'hourly_stats').select('*').eq('device_id', dev).order('hour_key', { ascending: true }).limit(1000);
+        if (!res.error && Array.isArray(res.data) && res.data.length > 0) rows = res.data.map(mapHourlyRow);
+      } catch (e) {}
+    }
+    rows.sort((a, b) => a.hourKey.localeCompare(b.hourKey));
     csv += 'Waktu_Jam_WIB,Tanggal,Hari_Ke,Suhu_Rata_C,Suhu_Min_C,Suhu_Maks_C,Target_Suhu_C,Kelembapan_Rata_Persen,Target_Hum_Persen,Dimmer_Rata_Persen,Jumlah_Sampel\n';
-    Object.keys(hourlyLogs).sort().forEach(k => { const r = hourlyLogs[k]; csv += `${r.hourKey},${r.date},${r.hari},${(r.sumT/r.count).toFixed(2)},${r.minT.toFixed(1)},${r.maxT.toFixed(1)},${r.tgtT},${(r.sumH/r.count).toFixed(1)},${r.tgtH},${Math.round(r.sumDim/r.count)},${r.count}\n`; });
+    rows.forEach(r => {
+      csv += `${r.hourKey},${r.date},${r.hari},${(r.sumT / r.count).toFixed(2)},${r.minT.toFixed(1)},${r.maxT.toFixed(1)},${r.tgtT},${(r.sumH / r.count).toFixed(1)},${r.tgtH},${Math.round(r.sumDim / r.count)},${r.count}\n`;
+    });
+  } else if (mode === 'daily') {
+    let rows = Object.values(dailyLogs);
+    if (supabaseClient) {
+      try {
+        const res = await supabaseClient.from(supabaseCfg.tableDaily || 'daily_stats').select('*').eq('device_id', dev).order('date_wib', { ascending: true }).limit(200);
+        if (!res.error && Array.isArray(res.data) && res.data.length > 0) rows = res.data.map(mapDailyRow);
+      } catch (e) {}
+    }
+    rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    csv += 'Hari_Ke,Tanggal,Suhu_Rata_C,Suhu_Min_C,Suhu_Maks_C,Kelembapan_Rata_Persen,Kelembapan_Min,Kelembapan_Maks,Dimmer_Rata_Persen,Total_Mati_Listrik_Menit\n';
+    rows.forEach(r => {
+      const localDown = outageLogs.filter(o => o.date === r.date).reduce((a, b) => a + (b.durMin || 0), 0);
+      const downMin = Math.max(Number(r.totalOutageMin || 0), localDown);
+      csv += `${r.hari},${r.date},${(r.sumT / r.count).toFixed(2)},${r.minT.toFixed(1)},${r.maxT.toFixed(1)},${(r.sumH / r.count).toFixed(1)},${Math.round(r.minH)},${Math.round(r.maxH)},${Math.round(r.sumDim / r.count)},${downMin}\n`;
+    });
   } else if (mode === 'raw') {
+    let rows = samples;
+    if (supabaseClient) {
+      try {
+        const res = await supabaseClient.from(supabaseCfg.tableTelemetry || 'telemetry').select('recorded_at,recorded_at_wib,hari,suhu,target_suhu,kelembaban,target_hum,dimmer,servo').eq('device_id', dev).order('recorded_at', { ascending: false }).limit(5000);
+        if (!res.error && Array.isArray(res.data) && res.data.length > 0) rows = res.data.slice().reverse().map(normalizeTelemetryRow);
+      } catch (e) {}
+    }
     csv += 'Tanggal,Jam_WIB,Hari_Ke,Suhu_C,Target_Suhu_C,Kelembapan_Persen,Target_Hum_Persen,Dimmer_Persen,Sudut_Servo\n';
-    samples.forEach(s => { csv += `${s.date},${s.wib},${s.hari},${s.suhu.toFixed(1)},${s.tgtSuhu.toFixed(1)},${s.hum.toFixed(1)},${s.tgtHum},${s.dimmer},${s.servo}\n`; });
+    rows.forEach(s => {
+      csv += `${s.date},${s.wib},${s.hari},${s.suhu.toFixed(1)},${s.tgtSuhu.toFixed(1)},${s.hum.toFixed(1)},${s.tgtHum},${s.dimmer},${s.servo}\n`;
+    });
+  } else if (mode === 'events') {
+    let rows = eventLogs;
+    if (supabaseClient) {
+      try {
+        const res = await supabaseClient.from(supabaseCfg.tableEvents || 'events').select('*').eq('device_id', dev).order('event_time', { ascending: false }).limit(1000);
+        if (!res.error && Array.isArray(res.data) && res.data.length > 0) {
+          rows = res.data.map(e => {
+            const refTs = e.event_time || e.created_at || Date.now();
+            return {
+              date: e.date_wib || getWibParts(new Date(refTs)).dateStr,
+              jam: e.event_time_wib || getWibParts(new Date(refTs)).timeStr,
+              msg: e.message || '',
+              type: e.type || 'info'
+            };
+          });
+        }
+      } catch (e) {}
+    }
+    csv += 'Tanggal,Jam_WIB,Tipe,Keterangan\n';
+    rows.forEach(e => {
+      csv += `${e.date},${e.jam},${e.type},"${String(e.msg).replace(/"/g, '""')}"\n`;
+    });
   }
+
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob); link.download = filename; link.click();
@@ -1292,7 +1474,12 @@ function initApp() {
   const rackSel = document.getElementById('rackIntervalSelect');
   if (rackSel) {
     rackSel.value = String(rackState.intervalHours || 6);
-    rackSel.onchange = () => { rackState.intervalHours = parseInt(rackSel.value, 10) || 6; saveJSON(STORE_KEYS.RACK, rackState); updateRackUI(latestData ? latestData.hari : 1); };
+    rackSel.onchange = () => {
+      rackState.intervalHours = parseInt(rackSel.value, 10) || 6;
+      saveJSON(STORE_KEYS.RACK, rackState);
+      syncRackStateToSupabase(false);
+      updateRackUI(latestData ? latestData.hari : 1);
+    };
   }
   window.addEventListener('resize', renderAllCharts);
   ['chartSuhu', 'chartHum', 'chartDimmer', 'chartSuhuDashboard', 'chartHumDashboard', 'chartDimmerDashboard'].forEach(bindChartHover);

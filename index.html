@@ -268,8 +268,8 @@
                 <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--card-border)">
                   <div class="flex-between"><span style="font-weight:800;font-size:0.85rem">Saklar Daya Pemanas</span><span id="c-alat-status" class="muted">Status: Aktif</span></div>
                   <div class="btn-row mt">
-                    <button class="btn btn-primary" onclick="kirimPerintah({ cmd: 'alat', val: 1 })">Nyalakan Pemanas (ON)</button>
-                    <button class="btn btn-danger" onclick="kirimPerintah({ cmd: 'alat', val: 0 })">Matikan Pemanas (OFF)</button>
+                    <button class="btn btn-primary" onclick="kirimPerintah({ cmd: 'power', val: 'on' })">Nyalakan Pemanas (ON)</button>
+                    <button class="btn btn-danger" onclick="kirimPerintah({ cmd: 'power', val: 'off' })">Matikan Pemanas (OFF)</button>
                   </div>
                 </div>
                 <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--card-border)">
@@ -294,8 +294,10 @@
                   </table>
                 </div>
                 <div class="btn-row mt">
-                  <button class="btn btn-secondary btn-sm" onclick="downloadCSV('hourly')">Export Rekap Per Jam (CSV)</button>
+                  <button class="btn btn-secondary btn-sm" onclick="downloadCSV('hourly')">Export Per Jam (CSV)</button>
+                  <button class="btn btn-secondary btn-sm" onclick="downloadCSV('daily')">Export Per Hari (CSV)</button>
                   <button class="btn btn-secondary btn-sm" onclick="downloadCSV('raw')">Export Data Mentah (CSV)</button>
+                  <button class="btn btn-secondary btn-sm" onclick="downloadCSV('events')">Export Kejadian &amp; Mati Listrik (CSV)</button>
                 </div>
               </div>
               <div class="card">
