@@ -586,7 +586,7 @@ function normalizeTelemetryRow(r) {
     fase_nama: r.fase_nama || (hari >= 19 ? 'Fase 2 (Lockdown)' : 'Fase 1 (Pengeraman)'),
     mulai_wib: r.mulai_wib || '',
     bias: r.bias,
-    jam_wib: r.jam_wib || (wib + ':00'),
+    jam_wib: r.jam_wib || (r.recorded_at_wib && r.recorded_at_wib.length >= 19 ? r.recorded_at_wib.slice(11, 19) : (wib + ':00')),
     jam_ke: r.jam_ke || 0,
     total: r.total || r.total_hari || 21
   };
@@ -1241,18 +1241,35 @@ function renderHistoryTables() {
 // =====================================================================
 //  CSV EXPORT (PER JAM / PER HARI / DETAIL / EVENTS - DARI SUPABASE)
 // =====================================================================
+async function fetchAllSupabaseRows(table, selectCols, dev, orderCol, ascending = true, maxRows = 70000) {
+  const pageSize = 1000;
+  let all = [];
+  for (let from = 0; from < maxRows; from += pageSize) {
+    const res = await supabaseClient
+      .from(table)
+      .select(selectCols)
+      .eq('device_id', dev)
+      .order(orderCol, { ascending })
+      .range(from, from + pageSize - 1);
+    if (res.error || !Array.isArray(res.data) || res.data.length === 0) break;
+    all = all.concat(res.data);
+    if (res.data.length < pageSize) break;
+  }
+  return all;
+}
+
 async function downloadCSV(mode) {
   let csv = '\uFEFF';
   const filename = `inkubator_${mode}_${getWibParts().dateStr}.csv`;
   const dev = lastKnownDeviceId || supabaseCfg.deviceId || DEFAULT_DEVICE_ID;
-  if (supabaseClient) showToast('Menyiapkan file CSV dari Supabase...', 'info');
+  if (supabaseClient) showToast('Menyiapkan file CSV lengkap dari Supabase...', 'info');
 
   if (mode === 'hourly') {
     let rows = Object.values(hourlyLogs);
     if (supabaseClient) {
       try {
-        const res = await supabaseClient.from(supabaseCfg.tableHourly || 'hourly_stats').select('*').eq('device_id', dev).order('hour_key', { ascending: true }).limit(1000);
-        if (!res.error && Array.isArray(res.data) && res.data.length > 0) rows = res.data.map(mapHourlyRow);
+        const data = await fetchAllSupabaseRows(supabaseCfg.tableHourly || 'hourly_stats', '*', dev, 'hour_key', true, 5000);
+        if (data.length > 0) rows = data.map(mapHourlyRow);
       } catch (e) {}
     }
     rows.sort((a, b) => a.hourKey.localeCompare(b.hourKey));
@@ -1264,8 +1281,8 @@ async function downloadCSV(mode) {
     let rows = Object.values(dailyLogs);
     if (supabaseClient) {
       try {
-        const res = await supabaseClient.from(supabaseCfg.tableDaily || 'daily_stats').select('*').eq('device_id', dev).order('date_wib', { ascending: true }).limit(200);
-        if (!res.error && Array.isArray(res.data) && res.data.length > 0) rows = res.data.map(mapDailyRow);
+        const data = await fetchAllSupabaseRows(supabaseCfg.tableDaily || 'daily_stats', '*', dev, 'date_wib', true, 1000);
+        if (data.length > 0) rows = data.map(mapDailyRow);
       } catch (e) {}
     }
     rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
@@ -1279,21 +1296,28 @@ async function downloadCSV(mode) {
     let rows = samples;
     if (supabaseClient) {
       try {
-        const res = await supabaseClient.from(supabaseCfg.tableTelemetry || 'telemetry').select('recorded_at,recorded_at_wib,hari,suhu,target_suhu,kelembaban,target_hum,dimmer,servo').eq('device_id', dev).order('recorded_at', { ascending: false }).limit(5000);
-        if (!res.error && Array.isArray(res.data) && res.data.length > 0) rows = res.data.slice().reverse().map(normalizeTelemetryRow);
+        const data = await fetchAllSupabaseRows(
+          supabaseCfg.tableTelemetry || 'telemetry',
+          'recorded_at,recorded_at_wib,hari,suhu,target_suhu,kelembaban,target_hum,dimmer,servo',
+          dev,
+          'recorded_at',
+          true,
+          70000
+        );
+        if (data.length > 0) rows = data.map(normalizeTelemetryRow);
       } catch (e) {}
     }
     csv += 'Tanggal,Jam_WIB,Hari_Ke,Suhu_C,Target_Suhu_C,Kelembapan_Persen,Target_Hum_Persen,Dimmer_Persen,Sudut_Servo\n';
     rows.forEach(s => {
-      csv += `${s.date},${s.wib},${s.hari},${s.suhu.toFixed(1)},${s.tgtSuhu.toFixed(1)},${s.hum.toFixed(1)},${s.tgtHum},${s.dimmer},${s.servo}\n`;
+      csv += `${s.date},${s.jam_wib || s.wib},${s.hari},${s.suhu.toFixed(1)},${s.tgtSuhu.toFixed(1)},${s.hum.toFixed(1)},${s.tgtHum},${s.dimmer},${s.servo}\n`;
     });
   } else if (mode === 'events') {
     let rows = eventLogs;
     if (supabaseClient) {
       try {
-        const res = await supabaseClient.from(supabaseCfg.tableEvents || 'events').select('*').eq('device_id', dev).order('event_time', { ascending: false }).limit(1000);
-        if (!res.error && Array.isArray(res.data) && res.data.length > 0) {
-          rows = res.data.map(e => {
+        const data = await fetchAllSupabaseRows(supabaseCfg.tableEvents || 'events', '*', dev, 'event_time', false, 5000);
+        if (data.length > 0) {
+          rows = data.map(e => {
             const refTs = e.event_time || e.created_at || Date.now();
             return {
               date: e.date_wib || getWibParts(new Date(refTs)).dateStr,
